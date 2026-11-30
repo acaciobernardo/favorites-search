@@ -325,10 +325,19 @@ function getHostname(url) {
 function findMatches(items, query) {
   const terms = normalize(query).split(/\s+/).filter(Boolean);
   if (!terms.length) return items.slice(0, MAX_RESULTS);
-  return items.filter(item => {
+  return items.map((item, index) => {
+    const title = normalize(item.title);
+    const url = normalize(item.url);
     const haystack = normalize(`${item.title} ${item.url} ${item.folder || ""} ${getDescription(item.url)}`);
-    return terms.every(term => haystack.includes(term));
-  }).slice(0, MAX_RESULTS);
+    const matchesTitle = terms.every(term => title.includes(term));
+    const matchesUrl = terms.every(term => url.includes(term));
+    if (!matchesTitle && !matchesUrl && !terms.every(term => haystack.includes(term))) return null;
+    return { item, index, priority: matchesTitle ? 0 : matchesUrl ? 1 : 2 };
+  })
+    .filter(Boolean)
+    .sort((a, b) => a.priority - b.priority || a.index - b.index)
+    .slice(0, MAX_RESULTS)
+    .map(match => match.item);
 }
 
 function extractDescription(doc) {

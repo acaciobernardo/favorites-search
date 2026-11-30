@@ -8,7 +8,7 @@ It lets you search your bookmarks and recent browsing history at the same time, 
 
 - Instant search across bookmarks and history.
 - Case-insensitive and accent-insensitive search.
-- Search by title, URL, folder, and page description.
+- Search prioritizes titles and bookmark names, then URLs; folders and page descriptions remain searchable as fallbacks.
 - Results grouped by domain.
 - Up to 60 results per category.
 - History limited to the 500 most recent entries.
