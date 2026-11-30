@@ -323,16 +323,18 @@ function getHostname(url) {
 }
 
 function findMatches(items, query) {
-  const terms = normalize(query).split(/\s+/).filter(Boolean);
+  const normalizedQuery = normalize(query).trim().replace(/\s+/g, " ");
+  const terms = normalizedQuery.split(" ").filter(Boolean);
   if (!terms.length) return items.slice(0, MAX_RESULTS);
   return items.map((item, index) => {
-    const title = normalize(item.title);
+    const title = normalize(item.title).trim().replace(/\s+/g, " ");
     const url = normalize(item.url);
     const haystack = normalize(`${item.title} ${item.url} ${item.folder || ""} ${getDescription(item.url)}`);
     const matchesTitle = terms.every(term => title.includes(term));
     const matchesUrl = terms.every(term => url.includes(term));
     if (!matchesTitle && !matchesUrl && !terms.every(term => haystack.includes(term))) return null;
-    return { item, index, priority: matchesTitle ? 0 : matchesUrl ? 1 : 2 };
+    const priority = title === normalizedQuery ? 0 : matchesTitle ? 1 : matchesUrl ? 2 : 3;
+    return { item, index, priority };
   })
     .filter(Boolean)
     .sort((a, b) => a.priority - b.priority || a.index - b.index)
