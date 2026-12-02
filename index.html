@@ -3,451 +3,590 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Pesquisa rápida</title>
+  <title>favorites-search</title>
   <style>
     :root {
       color-scheme: light;
-      --blue: #1a73e8;
-      --text: #202124;
-      --muted: #5f6368;
-      --line: #dadce0;
-      --surface: #fff;
-      --background: #f8fafd;
+      --background: #f3f5ff;
+      --surface: #ffffff;
+      --text: #0f172a;
+      --muted: #64748b;
+      --line: #e2e8f0;
+      --primary: #2563eb;
+      --primary-soft: #eff6ff;
+      --sidebar: 220px;
+      --danger: #b42318;
     }
-
     * { box-sizing: border-box; }
     body {
       margin: 0;
       min-height: 100vh;
+      overflow-x: hidden;
       background: var(--background);
       color: var(--text);
-      font: 14px Arial, sans-serif;
+      font: 15px/1.45 Inter, "Segoe UI", Arial, sans-serif;
     }
-
-    header {
+    button, input { font: inherit; }
+    button { cursor: pointer; }
+    .app { min-height: 100vh; background: var(--background); }
+    .topbar {
+      height: 64px;
       display: flex;
-      justify-content: space-between;
       align-items: center;
-      gap: 20px;
-      padding: 18px 28px;
-      color: var(--muted);
+      justify-content: space-between;
+      max-width: 620px;
+      margin: 0 auto;
+      padding: 0 8px;
     }
-    header button {
-      border: 0;
-      background: transparent;
-      color: var(--muted);
-      cursor: pointer;
-      font: inherit;
-    }
-    header button:hover { color: var(--text); }
-    main {
-      width: min(920px, calc(100% - 32px));
-      margin: 58px auto 56px;
-    }
+    .topbar-actions { display: flex; align-items: center; gap: 8px; }
+    .sidebar { display: none; }
     .brand {
-      margin: 0 0 28px;
-      line-height: 0;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      height: 40px;
+      padding: 0 8px;
+      font-size: 15px;
+      font-weight: 750;
+      letter-spacing: -0.2px;
+    }
+    .brand-mark {
+      display: grid;
+      width: 28px;
+      height: 28px;
+      place-items: center;
+      border-radius: 8px;
+      background: var(--primary);
+      color: white;
+    }
+    .nav { display: grid; gap: 3px; margin-top: 24px; }
+    .nav-button {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      height: 40px;
+      padding: 0 10px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: #475569;
+      text-align: left;
+    }
+    .nav-button:hover { background: #f8fafc; }
+    .nav-button.active { background: var(--primary-soft); color: var(--primary); font-weight: 650; }
+    .nav-icon { width: 18px; text-align: center; font-size: 17px; }
+    .sidebar-bottom { margin-top: auto; }
+    .main { min-width: 0; }
+    .content {
+      width: 100%;
+      max-width: 520px;
+      margin: 0 auto;
+      padding: 58px 20px 54px;
+    }
+    .greeting {
+      margin: 0 0 8px;
+      color: #1e1b4b;
+      font-size: 26px;
+      line-height: 1.15;
+      letter-spacing: -0.8px;
       text-align: center;
     }
-    .brand svg { width: min(272px, 100%); height: auto; }
-
+    .greeting .accent { color: #7657d5; }
+    .subtitle {
+      margin: 0 0 18px;
+      color: var(--muted);
+      text-align: center;
+    }
+    .search-row { display: flex; align-items: center; justify-content: center; gap: 10px; }
     .search-wrap {
       display: flex;
       align-items: center;
-      gap: 12px;
-      width: min(650px, 100%);
+      width: min(520px, 100%);
       height: 48px;
-      margin: auto;
-      padding: 0 18px;
       border: 1px solid var(--line);
-      border-radius: 28px;
+      border-radius: 10px;
       background: var(--surface);
-      box-shadow: 0 1px 5px rgb(32 33 36 / 10%);
+      box-shadow: 0 1px 2px rgb(15 23 42 / 3%);
     }
-    .search-wrap:focus-within {
-      border-color: transparent;
-      box-shadow: 0 1px 6px rgb(32 33 36 / 28%);
-    }
-    .search-icon { color: var(--muted); font-size: 20px; }
+    .search-wrap:focus-within { border-color: #93c5fd; box-shadow: 0 0 0 3px rgb(37 99 235 / 9%); }
+    .search-icon { margin-left: 16px; color: var(--muted); font-size: 19px; }
     #search {
-      width: 100%;
+      min-width: 0;
+      flex: 1;
+      height: 100%;
       border: 0;
       outline: 0;
+      padding: 0 12px;
+      background: transparent;
       color: var(--text);
-      font: 17px Arial, sans-serif;
+      font-size: 16px;
     }
-    .add-favorite, .result-add {
+    .shortcut-key {
+      margin-right: 10px;
+      padding: 3px 7px;
       border: 1px solid var(--line);
-      border-radius: 50%;
-      background: var(--surface);
-      color: var(--blue);
-      cursor: pointer;
-      font: 18px/1 Arial, sans-serif;
+      border-bottom-width: 2px;
+      border-radius: 6px;
+      color: var(--muted);
+      background: #f8fafc;
+      font-size: 12px;
+      white-space: nowrap;
     }
-    .add-favorite { flex: none; width: 30px; height: 30px; }
-    .add-favorite:hover, .result-add:hover { background: #e8f0fe; }
-    .result { position: relative; }
-    .result-add { position: absolute; top: 10px; right: 6px; width: 26px; height: 26px; }
-    .result-add:disabled { color: var(--muted); cursor: default; }
-    .result.has-add { padding-right: 40px; }
-    .shortcut-grid {
-      display: grid;
-      grid-template-columns: repeat(10, minmax(60px, 1fr));
-      gap: 8px 10px;
-      width: min(920px, 100%);
-      margin: 20px auto 0;
-    }
-    .shortcut {
-      display: flex;
-      min-width: 0;
-      flex-direction: column;
-      align-items: center;
-      gap: 7px;
-      padding: 6px 3px;
-      border-radius: 10px;
-      color: var(--text);
-      text-decoration: none;
-    }
-    .shortcut:hover { background: #eef3f8; }
-    .shortcut-icon {
+    .icon-button {
       display: grid;
       width: 38px;
       height: 38px;
+      flex: none;
+      place-items: center;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--primary);
+    }
+    .section { margin-top: 24px; }
+    .section-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+    .section-heading h2 { margin: 0; font-size: 15px; }
+    .text-button { border: 0; background: transparent; color: var(--primary); font-size: 12px; }
+    .quick-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(58px, 1fr));
+      justify-items: center;
+      gap: 8px 8px;
+      overflow: visible;
+      padding: 2px 0 4px;
+    }
+    .quick-item {
+      display: flex;
+      width: 58px;
+      min-width: 0;
+      height: 68px;
+      flex-direction: column;
+      justify-content: center;
+      gap: 5px;
+      padding: 5px;
+      border: 0;
+      border-radius: 9px;
+      background: transparent;
+      color: var(--text);
+      text-decoration: none;
+    }
+    .quick-item:hover { border-color: #cbd5e1; }
+    .quick-icon {
+      display: grid;
+      width: 40px;
+      height: 40px;
+      flex: none;
       place-items: center;
       overflow: hidden;
-      border: 1px solid var(--line);
-      border-radius: 11px;
-      background: var(--surface);
-      color: var(--muted);
-      font-size: 13px;
-      font-weight: bold;
-    }
-    .shortcut-icon img { width: 100%; height: 100%; object-fit: cover; }
-    .shortcut-title {
-      overflow: hidden;
-      width: 100%;
+      border: 1px solid #e6eaf4;
+      border-radius: 10px;
+      background: #ffffff;
+      color: var(--primary);
       font-size: 12px;
+      font-weight: 750;
+    }
+    .quick-icon > span, .quick-icon > img, .site-icon > span, .site-icon > img { grid-area: 1 / 1; }
+    .quick-icon img { width: 28px; height: 28px; object-fit: contain; }
+    .quick-title {
+      display: block;
+      width: 58px;
+      overflow: hidden;
+      color: #475569;
       text-align: center;
       text-overflow: ellipsis;
       white-space: nowrap;
+      font-size: 10px;
     }
-    .shortcut-add { border: 0; background: transparent; cursor: pointer; font: inherit; }
-    .shortcut-add .shortcut-icon { font-size: 24px; font-weight: normal; }
-    .shortcut-grid:empty { display: none; }
-    .shortcut-menu {
+    .filters { display: flex; gap: 6px; }
+    .filter-button {
+      height: 30px;
+      padding: 0 11px;
+      border: 1px solid transparent;
+      border-radius: 999px;
+      background: #eef2ff;
+      color: #475569;
+    }
+    .filter-button.active { border-color: #bfdbfe; background: var(--primary-soft); color: var(--primary); font-weight: 650; }
+    .workspace-grid { display: block; align-items: start; }
+    .results-list { min-width: 0; }
+    .domain-group { min-width: 0; margin-bottom: 16px; }
+    .domain-heading {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin: 0 2px 6px;
+      color: #64748b;
+      font-size: 11px;
+      font-weight: 650;
+    }
+    .domain-extra.collapsed {
+      max-height: 48px;
+      overflow: hidden;
+      mask-image: linear-gradient(to bottom, #000 15%, transparent 100%);
+    }
+    .domain-toggle {
+      display: block;
+      margin: 2px auto 0;
+      padding: 4px 10px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--primary);
+      font-size: 11px;
+    }
+    .domain-toggle:hover { background: #e9edfb; }
+    .result-row {
+      position: relative;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 10px;
+      min-height: 72px;
+      margin-bottom: 8px;
+      padding: 10px 12px;
+      border: 1px solid #e4e9f4;
+      border-radius: 10px;
+      background: var(--surface);
+      box-shadow: 0 1px 3px rgb(15 23 42 / 4%);
+      color: inherit;
+      text-decoration: none;
+    }
+    .result-row:hover { border-color: #cbd8f3; box-shadow: 0 2px 6px rgb(37 99 235 / 8%); }
+    .result-row.selected { outline: 2px solid #bfdbfe; outline-offset: 1px; }
+    .result-link {
+      display: grid;
+      min-width: 0;
+      grid-template-columns: 34px minmax(0, 1fr);
+      align-items: center;
+      gap: 10px;
+      color: inherit;
+      text-decoration: none;
+    }
+    .site-icon {
+      display: grid;
+      width: 34px;
+      height: 34px;
+      place-items: center;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      color: var(--primary);
+      font-size: 12px;
+      font-weight: 750;
+    }
+    .site-icon img { width: 26px; height: 26px; object-fit: contain; }
+    .result-main { min-width: 0; }
+    .result-title { overflow: hidden; font-size: 15px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+    .result-domain {
+      margin-top: 2px;
+      color: #64748b;
+      font-size: 11px;
+      line-height: 1.4;
+      overflow-wrap: anywhere;
+    }
+    .result-description {
+      display: -webkit-box;
+      overflow: hidden;
+      margin-top: 3px;
+      color: #475569;
+      font-size: 12px;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 1;
+    }
+    .tag-list { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+    .tag {
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--primary-soft);
+      color: #1d4ed8;
+      font-size: 10px;
+      line-height: 16px;
+    }
+    .star-button {
+      width: 34px;
+      height: 34px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: #94a3b8;
+      font-size: 18px;
+    }
+    .star-button.favorite { color: #eab308; }
+    .result-actions { display: flex; align-items: center; gap: 3px; }
+    .source-badge {
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: #eaf0ff;
+      color: #3158b8;
+      font-size: 10px;
+      white-space: nowrap;
+    }
+    .source-badge.history { background: #f0edff; color: #6853b7; }
+    .more-button {
+      display: grid;
+      width: 30px;
+      height: 32px;
+      place-items: center;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: #64748b;
+      font-size: 19px;
+      line-height: 1;
+    }
+    .more-button:hover, .more-button:focus-visible { background: #f1f4fb; color: var(--text); }
+    .recent { display: none; }
+    .recent-list { display: grid; }
+    .recent-item {
+      display: block;
+      min-width: 0;
+      padding: 10px 0;
+      border-bottom: 1px solid #edf2f7;
+      color: inherit;
+      text-decoration: none;
+    }
+    .recent-title { overflow: hidden; font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+    .recent-meta { margin-top: 3px; color: var(--muted); font-size: 11px; }
+    .empty { margin: 18px 0; color: var(--muted); }
+    .hidden { display: none !important; }
+    .collections-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+    .collection-card {
+      min-height: 132px;
+      padding: 14px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--surface);
+    }
+    .collection-card h3 { margin: 0 0 4px; font-size: 15px; }
+    .collection-count { color: var(--muted); font-size: 12px; }
+    .collection-preview { display: grid; gap: 4px; margin-top: 12px; color: #475569; font-size: 12px; }
+    .collection-preview span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .collection-actions { display: flex; justify-content: flex-end; gap: 4px; margin-top: 10px; }
+    .collection-actions button { border: 0; border-radius: 6px; background: #f1f5f9; color: #475569; }
+    .context-menu {
       position: fixed;
-      z-index: 3;
-      min-width: 120px;
+      z-index: 20;
+      min-width: 150px;
       padding: 6px;
       border: 1px solid var(--line);
       border-radius: 8px;
       background: var(--surface);
-      box-shadow: 0 4px 16px rgb(32 33 36 / 20%);
+      box-shadow: 0 8px 24px rgb(15 23 42 / 12%);
     }
-    .shortcut-menu.hidden { display: none; }
-    .shortcut-menu button {
-      width: 100%;
-      padding: 8px 12px;
-      border: 0;
-      border-radius: 5px;
-      background: transparent;
-      color: var(--text);
-      cursor: pointer;
-      font: inherit;
-      text-align: left;
-    }
-    .shortcut-menu button:hover { background: #f1f3f4; }
-    .shortcut-menu .remove { color: #b3261e; }
-    @media (max-width: 760px) {
-      .shortcut-grid { grid-template-columns: repeat(5, minmax(60px, 1fr)); }
-    }
+    .context-menu button { width: 100%; height: 34px; border: 0; border-radius: 6px; background: transparent; text-align: left; }
+    .context-menu button:hover { background: #f1f5f9; }
+    .context-menu button.danger { color: var(--danger); }
     .modal-backdrop {
       position: fixed;
-      z-index: 2;
+      z-index: 30;
       inset: 0;
       display: grid;
       place-items: center;
       padding: 16px;
-      background: rgb(32 33 36 / 35%);
+      background: rgb(15 23 42 / 35%);
     }
-    .modal-backdrop.hidden { display: none; }
     .modal {
-      width: min(420px, 100%);
-      padding: 24px;
-      border-radius: 14px;
-      background: var(--surface);
-      box-shadow: 0 8px 30px rgb(32 33 36 / 25%);
-    }
-    .modal h2 { margin: 0 0 18px; font-size: 20px; font-weight: 500; }
-    .modal label { display: block; margin-bottom: 7px; color: var(--muted); font-size: 13px; }
-    .modal input {
-      width: 100%;
-      height: 42px;
-      padding: 0 12px;
-      border: 1px solid var(--line);
-      border-radius: 6px;
-      outline: 0;
-      font: inherit;
-    }
-    .modal input:focus { border-color: var(--blue); box-shadow: 0 0 0 2px rgb(26 115 232 / 15%); }
-    .modal-error { min-height: 18px; margin: 8px 0 0; color: #b3261e; font-size: 12px; }
-    .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
-    .modal-actions button {
-      padding: 9px 16px;
-      border: 1px solid var(--line);
-      border-radius: 6px;
-      background: var(--surface);
-      color: var(--text);
-      cursor: pointer;
-      font: inherit;
-    }
-    .modal-actions .confirm { border-color: var(--blue); background: var(--blue); color: white; }
-    .google-search-button {
-      display: block;
-      margin: 16px auto 0;
-      padding: 9px 16px;
-      border: 1px solid transparent;
-      border-radius: 4px;
-      background: #f1f3f4;
-      color: #3c4043;
-      cursor: pointer;
-      font: inherit;
-    }
-    .google-search-button:hover {
-      border-color: var(--line);
-      box-shadow: 0 1px 1px rgb(0 0 0 / 10%);
-    }
-    .actions {
-      display: flex;
-      justify-content: center;
-      gap: 12px;
-      margin: 26px 0 44px;
-    }
-    .actions button {
-      padding: 10px 16px;
-      border: 1px solid transparent;
-      border-radius: 4px;
-      background: #f1f3f4;
-      color: #3c4043;
-      cursor: pointer;
-      font: inherit;
-    }
-    .actions button:hover {
-      border-color: var(--line);
-      box-shadow: 0 1px 1px rgb(0 0 0 / 10%);
-    }
-    .data-source {
-      margin-top: 18px;
-      color: var(--muted);
-      font-size: 12px;
-      text-align: center;
-    }
-
-    .added-message { margin: 10px 0; text-align: center; font-size: 14px; }
-    .added-message a { font-weight: 600; }
-    #status {
-      min-height: 20px;
-      margin: 22px 0 8px;
-      color: var(--muted);
-      text-align: center;
-    }
-    .results {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 18px;
-    }
-    .panel {
-      min-height: 100px;
+      width: min(440px, 100%);
       padding: 20px;
-      border: 1px solid #e6e8eb;
       border-radius: 12px;
       background: var(--surface);
+      box-shadow: 0 16px 40px rgb(15 23 42 / 18%);
     }
-    .panel h2 {
-      margin: 0 0 16px;
-      font-size: 18px;
-      font-weight: 500;
-    }
-    .count { color: var(--muted); font-size: 12px; font-weight: normal; }
-    .domain-box {
-      margin-bottom: 12px;
-      padding: 4px 12px 2px;
+    .modal h2 { margin: 0 0 16px; font-size: 18px; }
+    .modal label { display: block; margin: 10px 0 5px; color: #475569; font-size: 12px; }
+    .modal input, .modal select {
+      width: 100%;
+      height: 40px;
       border: 1px solid var(--line);
-      border-radius: 10px;
+      border-radius: 8px;
+      outline: 0;
+      padding: 0 10px;
+      background: var(--surface);
     }
-    .domain-title {
-      margin: 8px 0 2px;
-      color: var(--muted);
-      font-size: 12px;
-      font-weight: bold;
-      overflow-wrap: anywhere;
+    .modal input:focus, .modal select:focus { border-color: #93c5fd; box-shadow: 0 0 0 3px rgb(37 99 235 / 9%); }
+    .modal-error { min-height: 18px; margin: 7px 0 0; color: var(--danger); font-size: 12px; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+    .modal-actions button { height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+    .modal-actions .confirm { border-color: var(--primary); background: var(--primary); color: white; }
+    .tag-suggestions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+    .tag-suggestion { border: 1px solid #bfdbfe; border-radius: 999px; background: var(--primary-soft); color: #1d4ed8; }
+    .mobile-menu { display: none; }
+    #quick-section .section-heading { display: none; }
+    #quick-section { margin-top: 20px; }
+    #workspace-section { margin-top: 14px; }
+    #workspace-section > .section-heading { border-bottom: 1px solid var(--line); padding-bottom: 12px; }
+    #status { display: none; }
+    .keyboard-footer {
+      position: fixed;
+      bottom: 12px;
+      left: 50%;
+      z-index: 10;
+      display: flex;
+      gap: 12px;
+      transform: translateX(-50%);
+      color: #94a3b8;
+      font-size: 11px;
     }
-    .domain-box > .result:first-of-type { border-top: 0; }
-    .domain-preview {
-      height: 30px;
-      overflow: hidden;
-      padding: 8px 4px 0;
-      border-top: 1px solid #f0f0f0;
-      mask-image: linear-gradient(to bottom, #000, transparent);
-      pointer-events: none;
+    .keyboard-footer span { white-space: nowrap; }
+    .keyboard-footer kbd {
+      display: inline-block;
+      min-width: 20px;
+      margin-right: 3px;
+      padding: 1px 5px;
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      background: var(--surface);
+      color: #64748b;
+      text-align: center;
     }
-    .domain-preview[hidden] { display: none; }
-    .domain-toggle {
-      display: grid;
-      width: 28px;
-      height: 28px;
-      margin: 0 auto 4px;
-      place-items: center;
-      border: 0;
-      border-radius: 50%;
-      background: transparent;
-      color: var(--muted);
-      cursor: pointer;
+    @media (max-width: 980px) {
+      :root { --sidebar: 64px; }
+      .sidebar { display: none !important; }
+      .brand { padding: 0; }
+      .nav-label { display: none; }
+      .nav-button { width: 40px; justify-content: center; padding: 0; }
+      .workspace-grid { display: block; }
     }
-    .domain-toggle:hover { background: #f1f3f4; }
-    .domain-toggle::before {
-      width: 7px;
-      height: 7px;
-      border-right: 2px solid currentColor;
-      border-bottom: 2px solid currentColor;
-      content: "";
-      transform: translateY(-2px) rotate(45deg);
+    @media (max-width: 720px) {
+      .app { display: block; }
+      .sidebar { display: none !important; }
+      .sidebar-bottom { display: none; }
+      .nav { grid-template-columns: repeat(4, 1fr); margin: 0; }
+      .nav-button { width: 100%; height: 44px; }
+      .nav-label { display: inline; font-size: 11px; }
+      .nav-button { flex-direction: column; gap: 0; }
+      .nav-icon { height: 18px; font-size: 15px; }
+      .content { padding: 22px 16px 76px; }
+      .greeting { font-size: 23px; }
+      .subtitle { margin-bottom: 16px; }
+      .search-wrap { height: 48px; }
+      .shortcut-key { display: none; }
+      .section { margin-top: 18px; }
+      .workspace-grid { grid-template-columns: 1fr; }
+      .recent { display: none; }
+      .recent.mobile-visible { display: block; margin-top: 18px; padding: 0; border-left: 0; }
     }
-    .domain-toggle[aria-expanded="true"]::before { transform: translateY(2px) rotate(225deg); }
-    .result-description {
-      display: -webkit-box;
-      overflow: hidden;
-      margin-top: 4px;
-      color: #3c4043;
-      font-size: 12px;
-      line-height: 1.4;
-      -webkit-box-orient: vertical;
-      -webkit-line-clamp: 3;
-    }
-    .result {
-      display: block;
-      padding: 12px 4px;
-      border-top: 1px solid #f0f0f0;
-      color: inherit;
-      text-decoration: none;
-    }
-    .result:hover { background: #f8fafd; }
-    .result-title {
-      overflow: hidden;
-      color: #1a0dab;
-      font-size: 15px;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .result-url {
-      overflow: hidden;
-      margin-top: 4px;
-      color: #188038;
-      font-size: 12px;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .result-meta { margin-top: 5px; color: var(--muted); font-size: 12px; }
-    .empty { color: var(--muted); line-height: 1.5; }
-    .hidden { display: none; }
-    @media (max-width: 680px) {
-      main { margin-top: 62px; }
-      .results { grid-template-columns: 1fr; }
-      header { padding-right: 16px; }
+    @media (min-width: 1000px) {
+      .content { max-width: 1200px; }
+      .workspace-grid.split-sources { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(320px, 1fr); gap: 22px; }
+      .workspace-grid.split-sources .recent { display: block; padding-left: 18px; border-left: 1px solid var(--line); }
     }
   </style>
 </head>
 <body>
-  <header>
-    <button id="about" type="button">Como funciona?</button>
-  </header>
-
-  <main>
-    <h1 class="brand" aria-label="Google">
-      <svg xmlns="http://www.w3.org/2000/svg" width="74" height="24" viewBox="0 0 74 24" aria-hidden="true">
-        <path fill="#4285F4" d="M9.24 8.19v2.46h5.88c-.18 1.38-.64 2.39-1.34 3.1-.86.86-2.2 1.8-4.54 1.8-3.62 0-6.45-2.92-6.45-6.54s2.83-6.54 6.45-6.54c1.95 0 3.38.77 4.43 1.76L15.4 2.5C13.94 1.08 11.98 0 9.24 0 4.28 0 .11 4.04.11 9s4.17 9 9.13 9c2.68 0 4.7-.88 6.28-2.52 1.62-1.62 2.13-3.91 2.13-5.75 0-.57-.04-1.1-.13-1.54H9.24z"/>
-        <path fill="#EA4335" d="M25 6.19c-3.21 0-5.83 2.44-5.83 5.81 0 3.34 2.62 5.81 5.83 5.81s5.83-2.46 5.83-5.81c0-3.37-2.62-5.81-5.83-5.81zm0 9.33c-1.76 0-3.28-1.45-3.28-3.52 0-2.09 1.52-3.52 3.28-3.52s3.28 1.43 3.28 3.52c0 2.07-1.52 3.52-3.28 3.52z"/>
-        <path fill="#4285F4" d="M53.58 7.49h-.09c-.57-.68-1.67-1.3-3.06-1.3C47.53 6.19 45 8.72 45 12c0 3.26 2.53 5.81 5.43 5.81 1.39 0 2.49-.62 3.06-1.32h.09v.81c0 2.22-1.19 3.41-3.1 3.41-1.56 0-2.53-1.12-2.93-2.07l-2.22.92c.64 1.54 2.33 3.43 5.15 3.43 2.99 0 5.52-1.76 5.52-6.05V6.49h-2.42v1zm-2.93 8.03c-1.76 0-3.1-1.5-3.1-3.52 0-2.05 1.34-3.52 3.1-3.52 1.74 0 3.1 1.5 3.1 3.54.01 2.03-1.36 3.5-3.1 3.5z"/>
-        <path fill="#FBBC05" d="M38 6.19c-3.21 0-5.83 2.44-5.83 5.81 0 3.34 2.62 5.81 5.83 5.81s5.83-2.46 5.83-5.81c0-3.37-2.62-5.81-5.83-5.81zm0 9.33c-1.76 0-3.28-1.45-3.28-3.52 0-2.09 1.52-3.52 3.28-3.52s3.28 1.43 3.28 3.52c0 2.07-1.52 3.52-3.28 3.52z"/>
-        <path fill="#34A853" d="M58 .24h2.51v17.57H58z"/>
-        <path fill="#EA4335" d="M68.26 15.52c-1.3 0-2.22-.59-2.82-1.76l7.77-3.21-.26-.66c-.48-1.3-1.96-3.7-4.97-3.7-2.99 0-5.48 2.35-5.48 5.81 0 3.26 2.46 5.81 5.76 5.81 2.66 0 4.2-1.63 4.84-2.57l-1.98-1.32c-.66.96-1.56 1.6-2.86 1.6zm-.18-7.15c1.03 0 1.91.53 2.2 1.28l-5.25 2.17c0-2.44 1.73-3.45 3.05-3.45z"/>
-      </svg>
-    </h1>
-    <form id="search-form" role="search">
-      <div class="search-wrap">
-        <span class="search-icon" aria-hidden="true">⌕</span>
-        <input id="search" type="search" autocomplete="off" placeholder="Pesquisar nos favoritos e histórico" aria-label="Pesquisar">
-        <button id="add-favorite" class="add-favorite" type="button" title="Adicionar favorito" aria-label="Adicionar favorito">+</button>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" focusable="false">
+            <path fill="currentColor" d="M6 3.75A1.75 1.75 0 0 1 7.75 2h8.5A1.75 1.75 0 0 1 18 3.75V22l-6-3.6L6 22V3.75Z"/>
+          </svg>
+        </span>
+        <span class="brand-name">favorites-search</span>
       </div>
-      <button id="google-search" class="google-search-button" type="button">Pesquisar no Google</button>
-    </form>
-    <div id="added-message" class="added-message" aria-live="polite" hidden></div>
-
-    <nav id="shortcut-grid" class="shortcut-grid" aria-label="Atalhos dos favoritos"></nav>
-    <p class="data-source">A consultar diretamente os favoritos e o histórico deste Edge.</p>
-
-    <div id="status" aria-live="polite"></div>
-    <section id="results" class="results hidden" aria-label="Resultados">
-      <div class="panel">
-        <h2>Favoritos <span id="favorites-count" class="count"></span></h2>
-        <div id="favorites-results"></div>
+      <div class="topbar-actions">
+        <span class="shortcut-key" aria-hidden="true">Ctrl + K</span>
+        <button class="text-button" type="button" data-view="colecoes">Coleções</button>
+        <button id="settings-button" class="icon-button" type="button" title="Definições" aria-label="Definições">⚙</button>
       </div>
-      <div class="panel">
-        <h2>Histórico recente <span id="history-count" class="count"></span></h2>
-        <div id="history-results"></div>
-      </div>
-    </section>
-  </main>
+    </header>
+    <main class="main">
+      <div class="content">
+        <h1 id="greeting" class="greeting">Encontra o <span class="accent">link</span> certo.</h1>
+        <p class="subtitle">Pesquisa nos teus favoritos e histórico de forma segura.</p>
+        <form id="search-form" role="search">
+          <div class="search-row">
+            <div class="search-wrap">
+              <span class="search-icon" aria-hidden="true">⌕</span>
+              <input id="search" type="search" autocomplete="off" placeholder="Pesquisar favoritos e histórico..." aria-label="Pesquisar favoritos e histórico">
+              <span class="shortcut-key" aria-hidden="true">Ctrl + K</span>
+            </div>
+          </div>
+        </form>
 
-  <div id="shortcut-menu" class="shortcut-menu hidden">
-    <button id="rename-shortcut" type="button">✎&nbsp; Editar</button>
-    <button id="remove-shortcut" class="remove" type="button">♣&nbsp; Remover</button>
+        <section id="quick-section" class="section">
+          <div class="section-heading"><h2>Acesso rápido</h2><button id="quick-view-all" class="text-button" type="button">Ver todos</button></div>
+          <div id="quick-grid" class="quick-grid"></div>
+        </section>
+
+        <section id="workspace-section" class="section">
+          <div class="section-heading">
+            <h2 id="results-heading">Resultados</h2>
+            <div class="filters" aria-label="Filtrar resultados">
+              <button class="filter-button active" type="button" data-source="todos">Tudo</button>
+              <button class="filter-button" type="button" data-source="favoritos">Favoritos</button>
+              <button class="filter-button" type="button" data-source="historico">Histórico</button>
+            </div>
+          </div>
+          <div class="workspace-grid">
+            <div id="results-list" class="results-list" aria-live="polite"></div>
+            <aside id="recent-panel" class="recent">
+              <div class="section-heading"><h2 id="recent-heading">Histórico</h2></div>
+              <div id="recent-list" class="recent-list"></div>
+            </aside>
+          </div>
+        </section>
+
+        <section id="collections-section" class="section hidden">
+          <div class="section-heading"><h2>Coleções</h2><button id="create-collection" class="text-button" type="button">+ Criar coleção</button></div>
+          <div id="collections-grid" class="collections-grid"></div>
+        </section>
+        <p id="status" class="empty" aria-live="polite"></p>
+      </div>
+    </main>
   </div>
-  <div id="result-favorite-menu" class="shortcut-menu hidden">
-    <button id="edit-result-favorite" type="button">✎&nbsp; Editar</button>
-    <button id="remove-result-favorite" class="remove" type="button">♣&nbsp; Eliminar</button>
+
+  <div id="context-menu" class="context-menu hidden" role="menu">
+    <button id="save-result" type="button" role="menuitem">Adicionar aos favoritos</button>
+    <button id="edit-result" type="button" role="menuitem">Editar favorito</button>
+    <button id="remove-result" class="danger" type="button" role="menuitem">Eliminar favorito</button>
   </div>
-  <div id="rename-modal" class="modal-backdrop hidden" role="presentation">
-    <form id="rename-form" class="modal" role="dialog" aria-modal="true" aria-labelledby="rename-modal-title">
-      <h2 id="rename-modal-title">Editar atalho</h2>
-      <label for="shortcut-title-input">Nome do atalho</label>
-      <input id="shortcut-title-input" type="text" autocomplete="off" required>
-      <label for="shortcut-url-edit">Link do atalho</label>
-      <input id="shortcut-url-edit" type="url" inputmode="url" placeholder="https://exemplo.pt" autocomplete="off" required>
-      <p id="rename-error" class="modal-error" aria-live="polite"></p>
-      <div class="modal-actions">
-        <button id="rename-cancel" type="button">Cancelar</button>
-        <button class="confirm" type="submit">Guardar</button>
-      </div>
-    </form>
-  </div>
-  <div id="favorite-modal" class="modal-backdrop hidden" role="presentation">
+
+  <div id="favorite-modal" class="modal-backdrop hidden">
     <form id="favorite-form" class="modal" role="dialog" aria-modal="true" aria-labelledby="favorite-modal-title">
       <h2 id="favorite-modal-title">Adicionar favorito</h2>
-      <label for="favorite-name">Nome do link</label>
-      <input id="favorite-name" type="text" placeholder="Ex.: Faturas Vodafone" autocomplete="off" required>
-      <label for="favorite-url">Link da página</label>
-      <input id="favorite-url" type="url" inputmode="url" placeholder="https://exemplo.pt" autocomplete="off" required>
+      <label for="favorite-name">Nome do link</label><input id="favorite-name" type="text" required>
+      <label for="favorite-url">Link da página</label><input id="favorite-url" type="url" placeholder="https://exemplo.pt" required>
+      <label for="favorite-tags">Tags</label><input id="favorite-tags" type="text" placeholder="API, Desenvolvimento">
+      <div id="tag-suggestions" class="tag-suggestions"></div>
       <p id="favorite-error" class="modal-error" aria-live="polite"></p>
-      <div class="modal-actions">
-        <button id="favorite-cancel" type="button">Cancelar</button>
-        <button id="favorite-confirm" class="confirm" type="submit">Adicionar</button>
-      </div>
-    </form>
-  </div>
-  <div id="shortcut-modal" class="modal-backdrop hidden" role="presentation">
-    <form id="shortcut-form" class="modal" role="dialog" aria-modal="true" aria-labelledby="shortcut-modal-title">
-      <h2 id="shortcut-modal-title">Adicionar atalho</h2>
-      <label for="shortcut-url">Link do atalho</label>
-      <input id="shortcut-url" type="url" inputmode="url" placeholder="https://exemplo.pt" autocomplete="off" required>
-      <p id="shortcut-error" class="modal-error" aria-live="polite"></p>
-      <div class="modal-actions">
-        <button id="shortcut-cancel" type="button">Cancelar</button>
-        <button class="confirm" type="submit">Confirmar</button>
-      </div>
+      <div class="modal-actions"><button id="favorite-cancel" type="button">Cancelar</button><button id="favorite-confirm" class="confirm" type="submit">Adicionar</button></div>
     </form>
   </div>
 
-  <script src="app.js?v=8"></script>
+  <div id="collection-modal" class="modal-backdrop hidden">
+    <form id="collection-form" class="modal" role="dialog" aria-modal="true" aria-labelledby="collection-modal-title">
+      <h2 id="collection-modal-title">Criar coleção</h2>
+      <label for="collection-name">Nome da coleção</label><input id="collection-name" type="text" required>
+      <label for="collection-links">Links da coleção</label><input id="collection-links" type="text" placeholder="URLs separados por vírgula">
+      <p id="collection-error" class="modal-error" aria-live="polite"></p>
+      <div class="modal-actions"><button id="collection-cancel" type="button">Cancelar</button><button class="confirm" type="submit">Guardar</button></div>
+    </form>
+  </div>
+
+  <div id="shortcut-modal" class="modal-backdrop hidden">
+    <form id="shortcut-form" class="modal" role="dialog" aria-modal="true" aria-labelledby="shortcut-modal-title">
+      <h2 id="shortcut-modal-title">Adicionar atalho</h2>
+      <label for="shortcut-url">Link do atalho</label><input id="shortcut-url" type="url" placeholder="https://exemplo.pt" required>
+      <p id="shortcut-error" class="modal-error" aria-live="polite"></p>
+      <div class="modal-actions"><button id="shortcut-cancel" type="button">Cancelar</button><button class="confirm" type="submit">Adicionar</button></div>
+    </form>
+  </div>
+
+  <div id="settings-modal" class="modal-backdrop hidden">
+    <form id="settings-form" class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+      <h2 id="settings-modal-title">Definições</h2>
+      <p>Os favoritos e o histórico são consultados diretamente no perfil Edge ativo.</p>
+      <p>As coleções e tags são guardadas localmente nesta extensão. Os favoritos continuam a usar a API do browser.</p>
+      <div class="modal-actions"><button id="settings-close" type="button">Fechar</button></div>
+    </form>
+  </div>
+  <div class="keyboard-footer" aria-hidden="true">
+    <span><kbd>↑</kbd><kbd>↓</kbd> navegar</span>
+    <span><kbd>↵</kbd> abrir</span>
+  </div>
+
+  <script src="app.js?v=9"></script>
 </body>
 </html>

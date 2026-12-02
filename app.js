@@ -1,48 +1,49 @@
 let favorites = [];
 let history = [];
-const searchInput = document.querySelector("#search");
-const results = document.querySelector("#results");
-const status = document.querySelector("#status");
-const googleSearchButton = document.querySelector("#google-search");
-const shortcutGrid = document.querySelector("#shortcut-grid");
-const shortcutModal = document.querySelector("#shortcut-modal");
-const shortcutForm = document.querySelector("#shortcut-form");
-const shortcutUrlInput = document.querySelector("#shortcut-url");
-const shortcutError = document.querySelector("#shortcut-error");
-const shortcutMenu = document.querySelector("#shortcut-menu");
-const renameShortcutButton = document.querySelector("#rename-shortcut");
-const removeShortcutButton = document.querySelector("#remove-shortcut");
-const renameModal = document.querySelector("#rename-modal");
-const renameForm = document.querySelector("#rename-form");
-const shortcutTitleInput = document.querySelector("#shortcut-title-input");
-const shortcutUrlEditInput = document.querySelector("#shortcut-url-edit");
-const renameError = document.querySelector("#rename-error");
-const DESCRIPTIONS_KEY = "pageDescriptions";
-const MAX_DESCRIPTION = 255;
-const MAX_RESULTS = 60;
-const VISIBLE_GROUP_ITEMS = 3;
-const RETRY_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 let descriptions = {};
-const expandedGroups = new WeakMap();
-let selectedShortcut = null;
-let selectedFavorite = null;
-let renameTarget = null;
+let tagsByUrl = {};
+let collections = [];
+let activeView = "todos";
+let activeSource = "todos";
+let renderedResults = [];
+let selectedIndex = -1;
+let editingFavorite = null;
+let editingCollection = null;
+let selectedContextFavorite = null;
+let selectedContextItem = null;
+let searchTimer = null;
+
+const STORAGE_DESCRIPTIONS = "pageDescriptions";
+const STORAGE_TAGS = "favoritesSearchTags";
+const STORAGE_COLLECTIONS = "favoritesSearchCollections";
+const ICON_RETRY_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+const expandedDomains = new Set();
+const iconResolutionCache = new Map();
+const iconSourceState = new WeakMap();
+
+const searchInput = document.querySelector("#search");
+const resultsList = document.querySelector("#results-list");
+const recentList = document.querySelector("#recent-list");
+const status = document.querySelector("#status");
+const quickGrid = document.querySelector("#quick-grid");
 const favoriteModal = document.querySelector("#favorite-modal");
 const favoriteForm = document.querySelector("#favorite-form");
-const favoriteUrlInput = document.querySelector("#favorite-url");
 const favoriteNameInput = document.querySelector("#favorite-name");
-const favoriteModalTitle = document.querySelector("#favorite-modal-title");
-const favoriteConfirmButton = document.querySelector("#favorite-confirm");
-const addedMessage = document.querySelector("#added-message");
+const favoriteUrlInput = document.querySelector("#favorite-url");
+const favoriteTagsInput = document.querySelector("#favorite-tags");
 const favoriteError = document.querySelector("#favorite-error");
-const resultFavoriteMenu = document.querySelector("#result-favorite-menu");
-const editResultFavoriteButton = document.querySelector("#edit-result-favorite");
-const removeResultFavoriteButton = document.querySelector("#remove-result-favorite");
-const ORGANIZED_ROOT = "Organizados";
-let editingFavorite = null;
+const contextMenu = document.querySelector("#context-menu");
 
 function normalize(value) {
   return String(value || "").toLocaleLowerCase("pt-PT").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
+function stripQuery(url) {
+  return String(url || "").split(/[?#]/)[0];
+}
+
+function getHostname(url) {
+  try { return new URL(url).hostname; } catch { return url || ""; }
 }
 
 function flattenFavorites(node, output = [], folder = "") {
@@ -51,7 +52,7 @@ function flattenFavorites(node, output = [], folder = "") {
     return output;
   }
   if (!node || typeof node !== "object") return output;
-  if (node.url) output.push({ id: node.id, title: node.title || node.url, url: node.url, folder });
+  if (node.url) output.push({ id: node.id, title: node.title || node.url, url: node.url, folder, source: "favorites" });
   const nextFolder = node.title ? (folder ? `${folder} / ${node.title}` : node.title) : folder;
   (node.children || []).forEach(child => flattenFavorites(child, output, nextFolder));
   return output;
@@ -66,10 +67,7 @@ function findBookmarkBar(node) {
     return null;
   }
   if (!node || typeof node !== "object") return null;
-  if (
-    node.id === "bookmark_bar" ||
-    /^(bookmark bar|favorites bar|barra de favoritos|barra de favoritos edge)$/i.test(node.title || "")
-  ) return node;
+  if (node.id === "bookmark_bar" || /barra de favoritos|favorites bar|bookmark bar/i.test(node.title || "")) return node;
   for (const child of node.children || []) {
     const match = findBookmarkBar(child);
     if (match) return match;
@@ -94,85 +92,84 @@ function findFolderByTitle(node, title) {
   return null;
 }
 
-async function getShortcutsFolder(tree) {
-  const bookmarkBar = findBookmarkBar(tree);
-  if (!bookmarkBar) return null;
-  // Prefer the folder that is a direct child of the bookmarks bar
-  const inBar = (bookmarkBar.children || []).find(child => !child.url && child.title === "favorites-search");
-  if (inBar) return inBar;
-  // Create it in the bar if it doesn't exist there
-  return chrome.bookmarks.create({
-    parentId: bookmarkBar.id,
-    title: "favorites-search"
+function suggestedTags(url) {
+  const lower = normalize(url);
+  const hostname = normalize(getHostname(url));
+  const suggestions = new Set();
+  if (hostname.includes("github.com")) suggestions.add("Git").add("Desenvolvimento");
+  if (hostname.includes("sharepoint.com")) suggestions.add("SharePoint").add("Documentação");
+  if (lower.includes("/swagger-ui/") || lower.includes("swagger")) suggestions.add("API").add("Swagger");
+  if (/jira|atlassian/.test(lower)) suggestions.add("Jira").add("Desenvolvimento");
+  if (/prod|production|prd/.test(lower)) suggestions.add("Produção");
+  if (/desa|dev|desenvolvimento/.test(lower)) suggestions.add("Desenvolvimento");
+  if (/saude|health/.test(lower)) suggestions.add("Saúde");
+  return [...suggestions];
+}
+
+function tagsFor(item) {
+  return tagsByUrl[stripQuery(item.url)] || tagsByUrl[item.url] || [];
+}
+
+function getDescription(url) {
+  return descriptions[url]?.text || descriptions[stripQuery(url)]?.text || "";
+}
+
+function parseSearch(query) {
+  const operators = { site: [], tag: [], source: [] };
+  const text = [];
+  String(query || "").replace(/\s+/g, " ").trim().split(" ").forEach(token => {
+    const match = /^([a-z]+):(.*)$/i.exec(token);
+    if (match && Object.prototype.hasOwnProperty.call(operators, match[1].toLowerCase()) && match[2]) {
+      operators[match[1].toLowerCase()].push(normalize(match[2]));
+    } else if (token) {
+      text.push(normalize(token));
+    }
   });
+  return { text, ...operators };
 }
 
-function openShortcutModal() {
-  shortcutError.textContent = "";
-  shortcutUrlInput.value = "";
-  shortcutModal.classList.remove("hidden");
-  shortcutUrlInput.focus();
+function findMatches(items, query) {
+  const parsed = parseSearch(query);
+  return items.map((item, index) => {
+    if (parsed.source.length && !parsed.source.includes(item.source === "favorites" ? "favorites" : "history")) return null;
+    if (item.source === "favorites" && activeSource === "historico") return null;
+    if (item.source === "history" && activeSource === "favoritos") return null;
+    const hostname = normalize(getHostname(item.url));
+    if (parsed.site.length && !parsed.site.every(site => hostname.includes(site))) return null;
+    const itemTags = tagsFor(item).map(normalize);
+    if (parsed.tag.length && !parsed.tag.every(tag => itemTags.some(value => value.includes(tag)))) return null;
+    const haystack = normalize([
+      item.title,
+      item.url,
+      hostname,
+      item.folder,
+      getDescription(item.url),
+      ...tagsFor(item)
+    ].join(" "));
+    if (parsed.text.length && !parsed.text.every(term => haystack.includes(term))) return null;
+    const title = normalize(item.title);
+    let priority = 3;
+    if (parsed.text.length && title === parsed.text.join(" ")) priority = 0;
+    else if (parsed.text.length && parsed.text.every(term => title.includes(term))) priority = 1;
+    else if (parsed.text.length && parsed.text.every(term => normalize(item.url).includes(term))) priority = 2;
+    return { item, index, priority };
+  }).filter(Boolean)
+    .sort((a, b) => a.priority - b.priority || b.item.visitCount - a.item.visitCount || a.index - b.index)
+    .map(match => match.item);
 }
 
-function closeShortcutModal() {
-  shortcutModal.classList.add("hidden");
+function createIconText(url) {
+  const hostname = getHostname(url);
+  const name = hostname.replace(/^www\./, "").split(".")[0];
+  return name ? name.slice(0, 2).toUpperCase() : "•";
 }
 
-function closeShortcutMenu() {
-  shortcutMenu.classList.add("hidden");
-  selectedShortcut = null;
+function getCachedPageIcon(url) {
+  return descriptions[url]?.icon || descriptions[stripQuery(url)]?.icon || "";
 }
 
-function closeResultFavoriteMenu() {
-  resultFavoriteMenu.classList.add("hidden");
-  selectedFavorite = null;
-}
-
-function openResultFavoriteMenu(event, item) {
-  event.preventDefault();
-  event.stopPropagation();
-  selectedFavorite = item;
-  resultFavoriteMenu.style.left = `${Math.max(0, Math.min(event.clientX, window.innerWidth - 150))}px`;
-  resultFavoriteMenu.style.top = `${Math.max(0, Math.min(event.clientY, window.innerHeight - 80))}px`;
-  resultFavoriteMenu.classList.remove("hidden");
-}
-
-function openFavoriteEditModal(item) {
-  closeResultFavoriteMenu();
-  editingFavorite = item;
-  favoriteModalTitle.textContent = "Editar favorito";
-  favoriteConfirmButton.textContent = "Guardar";
-  favoriteError.textContent = "";
-  favoriteUrlInput.value = item.url;
-  favoriteNameInput.value = item.title || "";
-  favoriteModal.classList.remove("hidden");
-  favoriteNameInput.focus();
-}
-
-function closeFavoriteModal() {
-  favoriteModal.classList.add("hidden");
-  editingFavorite = null;
-  favoriteModalTitle.textContent = "Adicionar favorito";
-  favoriteConfirmButton.textContent = "Adicionar";
-}
-
-function openRenameModal() {
-  if (!selectedShortcut) return;
-  renameTarget = selectedShortcut;
-  shortcutTitleInput.value = renameTarget.title || "";
-  shortcutUrlEditInput.value = renameTarget.url || "";
-  renameError.textContent = "";
-  closeShortcutMenu();
-  renameModal.classList.remove("hidden");
-  shortcutTitleInput.focus();
-}
-
-function closeRenameModal() {
-  renameModal.classList.add("hidden");
-}
-
-function getShortcutIconSources(item, faviconUrl) {
-  if (faviconUrl.hostname.endsWith("kelio.io")) {
+function getShortcutIconSources(item, pageUrl) {
+  if (pageUrl.hostname.endsWith("kelio.io")) {
     const kelioIcon = `
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
         <rect width="64" height="64" rx="14" fill="#fff"/>
@@ -182,7 +179,7 @@ function getShortcutIconSources(item, faviconUrl) {
       </svg>`;
     return [`data:image/svg+xml,${encodeURIComponent(kelioIcon)}`];
   }
-  if (faviconUrl.hostname === "pagim.mapfre.rede") {
+  if (pageUrl.hostname === "pagim.mapfre.rede") {
     const mapfreIcon = `
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
         <rect width="64" height="64" rx="14" fill="#f50946"/>
@@ -192,469 +189,419 @@ function getShortcutIconSources(item, faviconUrl) {
     return [`data:image/svg+xml,${encodeURIComponent(mapfreIcon)}`];
   }
 
-  const hostname = faviconUrl.hostname;
-  const origin = faviconUrl.origin;
-  const fullUrl = item.url;
-
-  // Sites internos / privados: tenta primeiro o favicon do próprio domínio
-  const isLikelyInternal = /mapfre|\.(rede|local|intranet|internal)$/i.test(hostname) || hostname.split(".").length > 3;
-
+  const { hostname, origin } = pageUrl;
   const originPaths = [
     `${origin}/favicon.ico`,
     `${origin}/favicon.png`,
+    `${origin}/favicon.svg`,
     `${origin}/apple-touch-icon.png`,
     `${origin}/apple-touch-icon-precomposed.png`,
     `${origin}/static/favicon.ico`,
     `${origin}/assets/favicon.ico`
   ];
-
   const publicSources = [
     `https://www.google.com/s2/favicons?domain=${encodeURIComponent(hostname)}&sz=128`,
-    `https://www.google.com/s2/favicons?domain_url=${encodeURIComponent(fullUrl)}&sz=128`,
-    `https://t2.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=${encodeURIComponent(fullUrl)}&size=64`,
+    `https://www.google.com/s2/favicons?domain_url=${encodeURIComponent(item.url)}&sz=128`,
+    `https://t2.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=${encodeURIComponent(item.url)}&size=64`,
     `https://icons.duckduckgo.com/ip3/${encodeURIComponent(hostname)}.ico`
   ];
-
-  return isLikelyInternal
-    ? [...originPaths, ...publicSources]
-    : [...publicSources, ...originPaths];
+  const internal = /mapfre|\.(rede|local|intranet|internal)$/i.test(hostname) || hostname.split(".").length > 3;
+  return internal ? [...originPaths, ...publicSources] : [...publicSources, ...originPaths];
 }
 
 async function resolveBestIconUrl(url) {
-  try {
+  try { new URL(url); } catch { return null; }
+  const cacheKey = stripQuery(url);
+  if (iconResolutionCache.has(cacheKey)) return iconResolutionCache.get(cacheKey);
+  const cachedIcon = getCachedPageIcon(url);
+  if (cachedIcon) {
+    const cachedResolution = Promise.resolve(cachedIcon);
+    iconResolutionCache.set(cacheKey, cachedResolution);
+    return cachedResolution;
+  }
+  const resolution = (async () => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
-    const response = await fetch(url, { credentials: "include", signal: controller.signal });
-    clearTimeout(timer);
-    if (!response.ok) return null;
-    const html = (await response.text()).slice(0, 150000);
-    const doc = new DOMParser().parseFromString(html, "text/html");
-    const links = [...doc.querySelectorAll('link[rel*="icon" i], link[rel*="apple-touch" i]')];
-    const scored = links.map(link => {
-      const href = link.getAttribute("href");
-      if (!href) return null;
-      const sizes = link.getAttribute("sizes") || "";
-      const size = parseInt(sizes.split("x")[0]) || (href.includes("apple") ? 180 : 32);
-      return { href, size };
-    }).filter(Boolean).sort((a, b) => b.size - a.size);
-    if (scored.length) {
-      return new URL(scored[0].href, url).href;
+    try {
+      const response = await fetch(url, { credentials: "include", signal: controller.signal });
+      if (!response.ok || !/html/i.test(response.headers.get("content-type") || "")) return null;
+      const html = (await response.text()).slice(0, 150000);
+      const doc = new DOMParser().parseFromString(html, "text/html");
+      const candidates = [...doc.querySelectorAll('link[rel*="icon" i], link[rel*="apple-touch" i]')]
+        .map(link => {
+          const href = link.getAttribute("href");
+          if (!href) return null;
+          const dimensions = (link.getAttribute("sizes") || "").split("x");
+          const size = parseInt(dimensions[0], 10) || (href.includes("apple") ? 180 : 32);
+          try { return { href: new URL(href, url).href, size }; } catch { return null; }
+        })
+        .filter(Boolean)
+        .sort((a, b) => b.size - a.size);
+      return candidates[0]?.href || null;
+    } catch (error) {
+      console.debug("Icon fetch failed for", url, error);
+      return null;
+    } finally {
+      clearTimeout(timer);
     }
-  } catch (e) {
-    console.debug("Icon fetch failed for", url, e);
-  }
-  return null;
+  })();
+  iconResolutionCache.set(cacheKey, resolution);
+  return resolution;
 }
 
-function renderShortcuts(items) {
-  shortcutGrid.replaceChildren();
-  items.slice(0, 19).forEach(item => {
+function createFaviconElement(url, className) {
+  const container = document.createElement("span");
+  container.className = className;
+
+  const fallback = document.createElement("span");
+  fallback.textContent = createIconText(url);
+  container.appendChild(fallback);
+
+  try {
+    const pageUrl = new URL(url);
+    if (!/^https?:$/.test(pageUrl.protocol)) return container;
+    const cachedIcon = getCachedPageIcon(url);
+    const sources = [
+      ...(cachedIcon ? [cachedIcon] : []),
+      ...getShortcutIconSources({ url }, pageUrl)
+    ].filter((source, index, all) => source && all.indexOf(source) === index);
+    const image = document.createElement("img");
+    image.alt = "";
+    image.loading = "lazy";
+    const state = { sources, sourceIndex: -1, activeSource: "", lastWorkingSource: "" };
+    iconSourceState.set(image, state);
+    const loadSource = index => {
+      if (index >= state.sources.length) {
+        if (state.lastWorkingSource && state.activeSource !== state.lastWorkingSource) {
+          const lastWorkingSource = state.lastWorkingSource;
+          state.lastWorkingSource = "";
+          state.sources.push(lastWorkingSource);
+          loadSource(state.sources.length - 1);
+        } else {
+          image.remove();
+          fallback.hidden = false;
+        }
+        return;
+      }
+      state.sourceIndex = index;
+      state.activeSource = state.sources[index];
+      image.src = state.activeSource;
+    };
+    image.addEventListener("load", () => {
+      state.lastWorkingSource = state.activeSource;
+      fallback.hidden = true;
+    });
+    image.addEventListener("error", () => {
+      loadSource(state.sourceIndex + 1);
+    });
+    container.appendChild(image);
+    loadSource(0);
+    const improveIcon = async () => {
+      const bestIcon = await resolveBestIconUrl(url);
+      if (!bestIcon || !image.isConnected) return;
+      let index = state.sources.indexOf(bestIcon);
+      if (index < 0) {
+        index = state.sourceIndex + 1;
+        state.sources.splice(index, 0, bestIcon);
+      }
+      if (index > state.sourceIndex) loadSource(index);
+    };
+    if ("IntersectionObserver" in window) {
+      const observer = new IntersectionObserver(entries => {
+        if (!entries.some(entry => entry.isIntersecting)) return;
+        observer.disconnect();
+        improveIcon();
+      }, { rootMargin: "120px" });
+      observer.observe(image);
+    } else {
+      improveIcon();
+    }
+  } catch {
+    return container;
+  }
+  return container;
+}
+
+function renderQuickItems() {
+  const saved = new Set();
+  const items = favorites.filter(item => {
+    const key = stripQuery(item.url);
+    if (saved.has(key)) return false;
+    saved.add(key);
+    return true;
+  }).slice(0, 19);
+  quickGrid.replaceChildren();
+  items.forEach(item => {
     const link = document.createElement("a");
-    link.className = "shortcut";
+    link.className = "quick-item";
     link.href = item.url;
     link.target = "_blank";
     link.rel = "noopener";
-    link.title = item.title || item.url;
-    link.addEventListener("contextmenu", event => {
-      event.preventDefault();
-      selectedShortcut = item;
-      shortcutMenu.style.left = `${Math.min(event.clientX, window.innerWidth - 140)}px`;
-      shortcutMenu.style.top = `${Math.min(event.clientY, window.innerHeight - 55)}px`;
-      shortcutMenu.classList.remove("hidden");
-    });
-
-    const icon = document.createElement("span");
-    icon.className = "shortcut-icon";
-    const fallbackLetter = (item.title || item.url).charAt(0).toUpperCase();
-    const faviconUrl = new URL(item.url);
-    const image = document.createElement("img");
-    image.alt = "";
-    const faviconSources = getShortcutIconSources(item, faviconUrl);
-    let faviconSourceIndex = 0;
-    image.addEventListener("error", () => {
-      if (faviconSourceIndex < faviconSources.length - 1) {
-        faviconSourceIndex += 1;
-        image.src = faviconSources[faviconSourceIndex];
-        return;
-      }
-      image.remove();
-      icon.textContent = fallbackLetter;
-    });
-    image.src = faviconSources[0];
-    icon.appendChild(image);
-
-    // Try to resolve a better icon from the page itself (works for internal sites)
-    resolveBestIconUrl(item.url).then(betterUrl => {
-      if (betterUrl && image.parentNode) {
-        image.src = betterUrl;
-      }
-    });
-
+    const icon = createFaviconElement(item.url, "quick-icon");
     const title = document.createElement("span");
-    title.className = "shortcut-title";
-    title.textContent = item.title || item.url;
+    title.className = "quick-title";
+    title.textContent = item.title || getHostname(item.url);
     link.append(icon, title);
-    shortcutGrid.appendChild(link);
+    quickGrid.appendChild(link);
   });
-
-  const addButton = document.createElement("button");
-  addButton.className = "shortcut shortcut-add";
-  addButton.type = "button";
-  addButton.title = "Adicionar atalho";
-  addButton.innerHTML = '<span class="shortcut-icon" aria-hidden="true">+</span><span class="shortcut-title">Adicionar atalho</span>';
-  addButton.addEventListener("click", openShortcutModal);
-  shortcutGrid.appendChild(addButton);
-}
-
-function getDescription(url) {
-  return descriptions[url]?.text || "";
-}
-
-function stripQuery(url) {
-  return url.split(/[?#]/)[0];
-}
-
-function getHostname(url) {
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return url;
-  }
-}
-
-function findMatches(items, query) {
-  const normalizedQuery = normalize(query).trim().replace(/\s+/g, " ");
-  const terms = normalizedQuery.split(" ").filter(Boolean);
-  if (!terms.length) return items.slice(0, MAX_RESULTS);
-  return items.map((item, index) => {
-    const title = normalize(item.title).trim().replace(/\s+/g, " ");
-    const url = normalize(item.url);
-    const haystack = normalize(`${item.title} ${item.url} ${item.folder || ""} ${getDescription(item.url)}`);
-    const matchesTitle = terms.every(term => title.includes(term));
-    const matchesUrl = terms.every(term => url.includes(term));
-    if (!matchesTitle && !matchesUrl && !terms.every(term => haystack.includes(term))) return null;
-    const priority = title === normalizedQuery ? 0 : matchesTitle ? 1 : matchesUrl ? 2 : 3;
-    return { item, index, priority };
-  })
-    .filter(Boolean)
-    .sort((a, b) => a.priority - b.priority || a.index - b.index)
-    .slice(0, MAX_RESULTS)
-    .map(match => match.item);
-}
-
-function extractDescription(doc) {
-  const selectors = [
-    'meta[name="description" i]',
-    'meta[property="og:description" i]',
-    'meta[name="twitter:description" i]'
-  ];
-  for (const selector of selectors) {
-    const content = doc.querySelector(selector)?.getAttribute("content")?.replace(/\s+/g, " ").trim();
-    if (content) return content.slice(0, MAX_DESCRIPTION);
-  }
-  return "";
-}
-
-async function fetchDescription(url) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
-  try {
-    const response = await fetch(url, { credentials: "include", signal: controller.signal });
-    if (!response.ok || !/html/i.test(response.headers.get("content-type") || "")) return "";
-    const html = (await response.text()).slice(0, 300000);
-    return extractDescription(new DOMParser().parseFromString(html, "text/html"));
-  } catch {
-    return "";
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function saveDescriptions() {
-  try {
-    await chrome.storage.local.set({ [DESCRIPTIONS_KEY]: descriptions });
-  } catch (error) {
-    console.error(error);
-  }
-}
-
-let descriptionsJob = null;
-async function loadMissingDescriptions(items) {
-  const now = Date.now();
-  const pending = [...new Set(items.map(item => item.url))].filter(url => {
-    const entry = descriptions[url];
-    return !entry || (!entry.text && now - entry.checked > RETRY_AFTER_MS);
-  });
-  if (!pending.length || descriptionsJob) return;
-  let done = 0;
-  const worker = async () => {
-    while (pending.length) {
-      const url = pending.shift();
-      descriptions[url] = { text: await fetchDescription(url), checked: Date.now() };
-      done += 1;
-      if (done % 10 === 0) {
-        await saveDescriptions();
-        render();
-      }
-    }
-  };
-  descriptionsJob = Promise.all(Array.from({ length: 4 }, worker)).then(async () => {
-    await saveDescriptions();
-    descriptionsJob = null;
-    render();
-  });
-}
-
-function parseTitle(doc) {
-  const og = doc.querySelector('meta[property="og:title" i]')?.getAttribute("content");
-  return (og || doc.querySelector("title")?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 150);
-}
-
-async function fetchPageInfo(url) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
-  try {
-    const response = await fetch(url, { credentials: "include", signal: controller.signal });
-    if (!response.ok || !/html/i.test(response.headers.get("content-type") || "")) return {};
-    const doc = new DOMParser().parseFromString((await response.text()).slice(0, 300000), "text/html");
-    return { title: parseTitle(doc), description: extractDescription(doc) };
-  } catch {
-    return {};
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-function baseDomain(hostname) {
-  const parts = hostname.replace(/^www\./, "").split(".");
-  if (parts.length <= 2) return parts.join(".");
-  const secondLevel = /^(co|com|org|net|gov|edu|ac)$/.test(parts[parts.length - 2]);
-  return parts.slice(secondLevel ? -3 : -2).join(".");
-}
-
-function collectBookmarks(node, output = []) {
-  if (node.url) output.push(node);
-  (node.children || []).forEach(child => collectBookmarks(child, output));
-  return output;
-}
-
-function collectFolders(node, path = [], output = []) {
-  if (node.url) return output;
-  const next = node.title && node.parentId !== undefined ? [...path, node.title] : path;
-  if (node.title && node.parentId !== undefined) output.push({ id: node.id, title: node.title, path: next });
-  (node.children || []).forEach(child => collectFolders(child, next, output));
-  return output;
-}
-
-function folderPath(tree, id) {
-  return collectFolders({ children: tree, id: "root" }).find(folder => folder.id === id)?.path || [];
-}
-
-// Infere a pasta a partir do nome: a pasta mais específica cujo título aparece no nome.
-function findFolderByName(tree, name) {
-  const text = ` ${normalize(name).replace(/[^a-z0-9]+/g, " ").trim()} `;
-  let best = null;
-  collectFolders({ children: tree, id: "root" }).forEach(folder => {
-    const title = normalize(folder.title).replace(/[^a-z0-9]+/g, " ").trim();
-    if (title.length < 3 || !text.includes(` ${title} `)) return;
-    const score = title.length * 10 + folder.path.length;
-    if (!best || score > best.score) best = { id: folder.id, score };
-  });
-  return best?.id || null;
-}
-
-// Prefere a pasta indicada pelo nome; depois a que já tem favoritos do mesmo domínio; por fim cria uma pasta por domínio.
-async function findOrCreateFolder(tree, hostname, name = "") {
-  const byName = findFolderByName(tree, name);
-  if (byName) return byName;
-  const domain = baseDomain(hostname);
-  const bookmarks = tree.flatMap(root => collectBookmarks(root));
-  const counts = new Map();
-  bookmarks.forEach(bookmark => {
-    try {
-      if (baseDomain(new URL(bookmark.url).hostname) !== domain) return;
-    } catch {
-      return;
-    }
-    counts.set(bookmark.parentId, (counts.get(bookmark.parentId) || 0) + 1);
-  });
-  const best = [...counts].sort((x, y) => y[1] - x[1])[0];
-  if (best) return best[0];
-
-  const label = domain.split(".")[0];
-  const existing = findFolderByTitle(tree, domain) || findFolderByTitle(tree, label);
-  if (existing) return existing.id;
-
-  const bar = findBookmarkBar(tree);
-  if (!bar) throw new Error("Barra de favoritos não encontrada.");
-  const root = findFolderByTitle(bar.children || [], ORGANIZED_ROOT)
-    || await chrome.bookmarks.create({ parentId: bar.id, title: ORGANIZED_ROOT });
-  return (await chrome.bookmarks.create({ parentId: root.id, title: domain })).id;
-}
-
-async function addFavorite(rawUrl, name = "") {
-  const url = new URL(rawUrl);
-  if (!/^https?:$/.test(url.protocol)) throw new Error("O link deve começar por http:// ou https://.");
-  if (typeof chrome === "undefined" || !chrome.bookmarks) throw new Error("A página precisa de ser aberta através da extensão Edge.");
-  const duplicate = await chrome.bookmarks.search({ url: url.href });
-  if (duplicate.length) throw new Error("Este link já existe nos favoritos.");
-  const info = await fetchPageInfo(url.href);
-  const title = name || info.title || url.hostname;
-  const tree = await chrome.bookmarks.getTree();
-  const parentId = await findOrCreateFolder(tree, url.hostname, title);
-  await chrome.bookmarks.create({ parentId, title, url: url.href });
-  const path = folderPath(await chrome.bookmarks.getTree(), parentId);
-  if (info.description) {
-    descriptions[url.href] = { text: info.description, checked: Date.now() };
-    await saveDescriptions();
-  }
-  await loadBrowserData();
-  showAddedMessage(path, title, url.href);
-}
-
-function showAddedMessage(path, title, href) {
-  addedMessage.replaceChildren(`Adicionado em ${path.join(" / ")} / `);
-  const link = document.createElement("a");
-  link.href = href;
-  link.textContent = title;
-  addedMessage.appendChild(link);
-  addedMessage.hidden = false;
-}
-
-function openFavoriteModal(url = "", name = "") {
-  editingFavorite = null;
-  favoriteModalTitle.textContent = "Adicionar favorito";
-  favoriteConfirmButton.textContent = "Adicionar";
-  favoriteError.textContent = "";
-  favoriteUrlInput.value = url;
-  favoriteNameInput.value = name;
-  favoriteModal.classList.remove("hidden");
-  favoriteNameInput.focus();
-}
-
-function renderList(target, items, type) {
-  target.replaceChildren();
   if (!items.length) {
+    const empty = document.createElement("span");
+    empty.className = "empty";
+    empty.textContent = "Os teus favoritos aparecerão aqui.";
+    quickGrid.appendChild(empty);
+  }
+}
+
+function openResult(event, item) {
+  if (event.ctrlKey || event.metaKey) window.open(item.url, "_blank", "noopener");
+  else window.location.href = item.url;
+}
+
+function openResultActions(event, item) {
+  event.preventDefault();
+  event.stopPropagation();
+  const favorite = favorites.find(entry => stripQuery(entry.url) === stripQuery(item.url)) || null;
+  selectedContextFavorite = favorite;
+  selectedContextItem = item;
+  document.querySelector("#edit-result").hidden = !favorite;
+  document.querySelector("#remove-result").hidden = !favorite;
+  document.querySelector("#save-result").hidden = Boolean(favorite);
+  contextMenu.style.left = `${Math.max(8, Math.min(event.clientX, window.innerWidth - 158))}px`;
+  contextMenu.style.top = `${Math.max(8, Math.min(event.clientY, window.innerHeight - 124))}px`;
+  contextMenu.classList.remove("hidden");
+}
+
+function createResultCard(item, index, favoriteUrls) {
+  const row = document.createElement("article");
+  row.className = `result-row${index === selectedIndex ? " selected" : ""}`;
+  row.dataset.index = String(index);
+
+  const link = document.createElement("a");
+  link.className = "result-link";
+  link.href = item.url;
+  link.addEventListener("click", event => {
+    event.preventDefault();
+    openResult(event, item);
+  });
+  row.addEventListener("contextmenu", event => openResultActions(event, item));
+  const icon = createFaviconElement(item.url, "site-icon");
+  const main = document.createElement("div");
+  main.className = "result-main";
+  const title = document.createElement("div");
+  title.className = "result-title";
+  title.textContent = item.title || item.url;
+  const domain = document.createElement("div");
+  domain.className = "result-domain";
+  domain.textContent = item.url;
+  domain.title = item.url;
+  main.append(title, domain);
+  const description = getDescription(item.url);
+  if (description) {
+    const descriptionElement = document.createElement("div");
+    descriptionElement.className = "result-description";
+    descriptionElement.textContent = description;
+    main.appendChild(descriptionElement);
+  }
+  const itemTags = tagsFor(item);
+  if (itemTags.length) {
+    const tagList = document.createElement("div");
+    tagList.className = "tag-list";
+    itemTags.slice(0, 3).forEach(tag => {
+      const tagElement = document.createElement("span");
+      tagElement.className = "tag";
+      tagElement.textContent = tag;
+      tagList.appendChild(tagElement);
+    });
+    main.appendChild(tagList);
+  }
+  const star = document.createElement("button");
+  star.type = "button";
+  star.className = "star-button";
+  const isFavorite = favoriteUrls.has(stripQuery(item.url));
+  star.classList.toggle("favorite", isFavorite);
+  star.textContent = isFavorite ? "★" : "☆";
+  star.title = isFavorite ? "Favorito" : "Não é favorito";
+  star.setAttribute("aria-label", isFavorite ? "Marcado como favorito" : "Adicionar aos favoritos");
+  star.addEventListener("click", event => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!isFavorite) openFavoriteModal(item.url, item.title);
+  });
+  const badge = document.createElement("span");
+  badge.className = `source-badge${item.source === "history" ? " history" : ""}`;
+  badge.textContent = item.source === "history" ? "Histórico" : "Favorito";
+  const more = document.createElement("button");
+  more.type = "button";
+  more.className = "more-button";
+  more.textContent = "⋮";
+  more.title = "Mais opções";
+  more.setAttribute("aria-label", `Mais opções para ${item.title || item.url}`);
+  more.addEventListener("click", event => openResultActions(event, item));
+  const actions = document.createElement("div");
+  actions.className = "result-actions";
+  link.append(icon, main);
+  actions.append(star, badge, more);
+  row.append(link, actions);
+  return row;
+}
+
+function renderGroupedResults(target, entries, favoriteUrls, emptyMessage) {
+  target.replaceChildren();
+  if (!entries.length) {
     const empty = document.createElement("p");
     empty.className = "empty";
-    empty.textContent = searchInput.value ? "Não foram encontrados resultados." : `Não existem ${type} recentes.`;
+    empty.textContent = emptyMessage;
     target.appendChild(empty);
     return;
   }
-  const favoriteUrls = new Set(favorites.map(favorite => stripQuery(favorite.url)));
-  if (!expandedGroups.has(target)) expandedGroups.set(target, new Set());
-  const expanded = expandedGroups.get(target);
   const groups = new Map();
-  items.forEach(item => {
-    const host = getHostname(item.url);
-    if (!groups.has(host)) groups.set(host, []);
-    groups.get(host).push(item);
+  entries.forEach(entry => {
+    const domain = getHostname(entry.item.url);
+    if (!groups.has(domain)) groups.set(domain, []);
+    groups.get(domain).push(entry);
   });
-  groups.forEach((groupItems, host) => {
-    const box = document.createElement("section");
-    box.className = "domain-box";
+  const selectedItem = renderedResults[selectedIndex];
+  if (selectedItem) expandedDomains.add(getHostname(selectedItem.url));
+  groups.forEach((groupEntries, domain) => {
+    const group = document.createElement("section");
+    group.className = "domain-group";
     const heading = document.createElement("h3");
-    heading.className = "domain-title";
-    heading.textContent = `${host} (${groupItems.length})`;
-    box.appendChild(heading);
-    const hasMore = groupItems.length > VISIBLE_GROUP_ITEMS;
-    const extraItems = document.createElement("div");
-    const isExpanded = hasMore && expanded.has(host);
-    extraItems.hidden = !isExpanded;
-    groupItems.forEach((item, index) => {
-      const link = document.createElement("a");
-      link.className = "result";
-      link.href = item.url;
-      if (type === "favoritos") {
-        link.addEventListener("contextmenu", event => openResultFavoriteMenu(event, item));
-      }
-      const title = document.createElement("div");
-      title.className = "result-title";
-      title.textContent = item.title || item.url;
-      const url = document.createElement("div");
-      url.className = "result-url";
-      url.textContent = item.url;
-      link.append(title, url);
-      if (type !== "favoritos" && !favoriteUrls.has(stripQuery(item.url))) {
-        link.classList.add("has-add");
-        const add = document.createElement("button");
-        add.type = "button";
-        add.className = "result-add";
-        add.textContent = "+";
-        add.title = "Adicionar aos favoritos (organizado)";
-        add.setAttribute("aria-label", "Adicionar aos favoritos");
-        add.addEventListener("click", event => {
-          event.preventDefault();
-          event.stopPropagation();
-          openFavoriteModal(item.url, item.title);
-        });
-        link.appendChild(add);
-      }
-      const description = getDescription(item.url);
-      if (description) {
-        const descriptionElement = document.createElement("div");
-        descriptionElement.className = "result-description";
-        descriptionElement.textContent = description;
-        descriptionElement.title = description;
-        link.appendChild(descriptionElement);
-      }
-      const meta = document.createElement("div");
-      meta.className = "result-meta";
-      meta.textContent = item.folder || item.date || "";
-      link.appendChild(meta);
-      (index < VISIBLE_GROUP_ITEMS ? box : extraItems).appendChild(link);
+    heading.className = "domain-heading";
+    heading.textContent = `${domain} (${groupEntries.length})`;
+    group.appendChild(heading);
+    groupEntries.slice(0, 2).forEach(({ item, index }) => {
+      group.appendChild(createResultCard(item, index, favoriteUrls));
     });
-    if (hasMore) {
-      const preview = document.createElement("div");
-      preview.className = "domain-preview";
-      preview.setAttribute("aria-hidden", "true");
-      preview.hidden = isExpanded;
-      const previewTitle = document.createElement("div");
-      previewTitle.className = "result-title";
-      previewTitle.textContent = groupItems[VISIBLE_GROUP_ITEMS].title || groupItems[VISIBLE_GROUP_ITEMS].url;
-      const previewUrl = document.createElement("div");
-      previewUrl.className = "result-url";
-      previewUrl.textContent = groupItems[VISIBLE_GROUP_ITEMS].url;
-      preview.append(previewTitle, previewUrl);
+    if (groupEntries.length > 2) {
+      const expanded = expandedDomains.has(domain);
+      const extra = document.createElement("div");
+      extra.className = `domain-extra${expanded ? "" : " collapsed"}`;
+      groupEntries.slice(2).forEach(({ item, index }) => {
+        extra.appendChild(createResultCard(item, index, favoriteUrls));
+      });
+      group.appendChild(extra);
       const toggle = document.createElement("button");
       toggle.type = "button";
       toggle.className = "domain-toggle";
-      const updateToggle = open => {
-        extraItems.hidden = !open;
-        preview.hidden = open;
-        toggle.setAttribute("aria-expanded", String(open));
-        toggle.setAttribute("aria-label", `${open ? "Recolher" : "Expandir"} resultados de ${host}`);
-        toggle.title = open ? "Recolher resultados" : "Expandir resultados";
-      };
-      updateToggle(isExpanded);
+      toggle.setAttribute("aria-expanded", String(expanded));
+      toggle.textContent = expanded ? "Mostrar menos" : `Ver ${groupEntries.length - 2} mais`;
       toggle.addEventListener("click", () => {
-        const open = extraItems.hidden;
-        if (open) expanded.add(host);
-        else expanded.delete(host);
-        updateToggle(open);
+        if (expandedDomains.has(domain)) expandedDomains.delete(domain);
+        else expandedDomains.add(domain);
+        renderResults();
       });
-      box.append(preview, extraItems, toggle);
+      group.appendChild(toggle);
     }
-    target.appendChild(box);
+    target.appendChild(group);
   });
 }
 
-function render() {
+function renderResults() {
   const query = searchInput.value.trim();
-  const favoriteMatches = findMatches(favorites, query);
-  const historyMatches = findMatches(history, query);
-  results.classList.remove("hidden");
-  renderList(document.querySelector("#favorites-results"), favoriteMatches, "favoritos");
-  renderList(document.querySelector("#history-results"), historyMatches, "páginas no histórico");
-  document.querySelector("#favorites-count").textContent = `(${favoriteMatches.length})`;
-  document.querySelector("#history-count").textContent = `(${historyMatches.length})`;
-  status.textContent = query ? `Resultados para "${query}"` : "A mostrar os itens mais recentes.";
+  const favoriteItems = favorites.map(item => ({ ...item, source: "favorites" }));
+  const historyItems = history.map(item => ({ ...item, source: "history" }));
+  const favoriteMatches = findMatches(favoriteItems, query).slice(0, 60);
+  const historyMatches = findMatches(historyItems, query).slice(0, 60);
+  const splitSources = activeSource === "todos" && window.innerWidth >= 1000;
+  const recentPanel = document.querySelector("#recent-panel");
+  const workspace = document.querySelector(".workspace-grid");
+  const favoriteUrls = new Set(favorites.map(favorite => stripQuery(favorite.url)));
+
+  workspace.classList.toggle("split-sources", splitSources);
+  recentPanel.classList.toggle("hidden", !splitSources);
+  if (splitSources) {
+    renderedResults = [...favoriteMatches, ...historyMatches];
+    renderGroupedResults(
+      resultsList,
+      favoriteMatches.map((item, index) => ({ item, index })),
+      favoriteUrls,
+      "Não foram encontrados favoritos."
+    );
+    renderGroupedResults(
+      recentList,
+      historyMatches.map((item, index) => ({ item, index: favoriteMatches.length + index })),
+      favoriteUrls,
+      "Não foram encontrados itens no histórico."
+    );
+    document.querySelector("#results-heading").textContent = `Favoritos (${favoriteMatches.length})`;
+    document.querySelector("#recent-heading").textContent = `Histórico (${historyMatches.length})`;
+  } else {
+    const combined = [...favoriteItems, ...historyItems];
+    renderedResults = findMatches(combined, query).slice(0, 60);
+    renderGroupedResults(
+      resultsList,
+      renderedResults.map((item, index) => ({ item, index })),
+      favoriteUrls,
+      query ? "Não foram encontrados resultados." : "A carregar favoritos e histórico…"
+    );
+    document.querySelector("#results-heading").textContent = `Resultados (${renderedResults.length})`;
+  }
+  status.textContent = query ? `Pesquisa: "${query}"` : `${favorites.length} favoritos e ${history.length} entradas carregados.`;
+}
+
+async function loadStorage() {
+  if (typeof chrome === "undefined" || !chrome.storage) return;
+  const stored = await chrome.storage.local.get([STORAGE_DESCRIPTIONS, STORAGE_TAGS, STORAGE_COLLECTIONS]);
+  descriptions = stored[STORAGE_DESCRIPTIONS] || {};
+  tagsByUrl = stored[STORAGE_TAGS] || {};
+  collections = stored[STORAGE_COLLECTIONS] || [];
+}
+
+async function loadMissingDescriptions(items) {
+  if (typeof fetch === "undefined") return;
+  const now = Date.now();
+  const pending = [...new Set(items.map(item => item.url))]
+    .filter(url => {
+      const entry = descriptions[url] || descriptions[stripQuery(url)];
+      const iconStale = !entry?.iconChecked || now - entry.iconChecked > ICON_RETRY_AFTER_MS;
+      return !entry?.text || (!entry?.icon && iconStale);
+    })
+    .slice(0, 24);
+  await Promise.all(pending.map(async url => {
+    try {
+      const response = await fetch(url, { credentials: "include" });
+      if (!response.ok || !/html/i.test(response.headers.get("content-type") || "")) return;
+      const html = await response.text();
+      const doc = new DOMParser().parseFromString(html.slice(0, 300000), "text/html");
+      const description = doc.querySelector('meta[name="description" i], meta[property="og:description" i]')
+        ?.getAttribute("content")?.replace(/\s+/g, " ").trim();
+      const iconHref = doc.querySelector('link[rel*="icon" i], link[rel*="apple-touch-icon" i]')?.getAttribute("href");
+      let icon = "";
+      if (iconHref) {
+        try { icon = new URL(iconHref, url).href; } catch { icon = ""; }
+      }
+      const previous = descriptions[url] || {};
+      descriptions[url] = {
+        ...previous,
+        text: description || previous.text || "",
+        icon: icon || previous.icon || "",
+        iconChecked: Date.now(),
+        checked: Date.now()
+      };
+    } catch (error) {
+      console.debug("Descrição não disponível para", url, error);
+    }
+  }));
+  if (pending.length && typeof chrome !== "undefined" && chrome.storage) {
+    await chrome.storage.local.set({ [STORAGE_DESCRIPTIONS]: descriptions });
+  }
+  renderResults();
+}
+
+async function saveStorage() {
+  if (typeof chrome === "undefined" || !chrome.storage) return;
+  await chrome.storage.local.set({
+    [STORAGE_TAGS]: tagsByUrl,
+    [STORAGE_COLLECTIONS]: collections
+  });
 }
 
 async function loadBrowserData() {
+  await loadStorage();
   try {
     if (typeof chrome === "undefined" || !chrome.bookmarks || !chrome.history) {
-      status.textContent = "Abra esta página através da extensão Edge instalada para consultar os seus dados.";
+      status.textContent = "Abra esta página através da extensão Edge para consultar os seus dados.";
+      renderResults();
       return;
     }
     const tree = await chrome.bookmarks.getTree();
@@ -663,104 +610,344 @@ async function loadBrowserData() {
     const shortcutsFolder = bookmarkBar
       ? (bookmarkBar.children || []).find(child => !child.url && child.title === "favorites-search")
       : null;
-    const shortcuts = (shortcutsFolder?.children || [])
-      .filter(item => item.url && /^https?:/i.test(item.url))
-      .map(item => ({ id: item.id, title: item.title || item.url, url: item.url }));
-    renderShortcuts(shortcuts);
-    history = await chrome.history.search({ text: "", maxResults: 500, startTime: 0 });
-    history = history.filter(item => item.url).map(item => ({
+    renderQuickItems();
+    renderQuickFromShortcuts(shortcutsFolder?.children || []);
+    const browserHistory = await chrome.history.search({ text: "", maxResults: 500, startTime: 0 });
+    history = browserHistory.filter(item => item.url).map(item => ({
       title: item.title || item.url,
       url: item.url,
-      date: item.lastVisitTime ? new Date(item.lastVisitTime).toLocaleString("pt-PT") : ""
+      lastVisitTime: item.lastVisitTime,
+      visitCount: item.visitCount || 0,
+      source: "history"
     }));
-    status.textContent = `${favorites.length} favoritos e ${history.length} entradas do histórico carregados.`;
-    descriptions = (await chrome.storage.local.get(DESCRIPTIONS_KEY))[DESCRIPTIONS_KEY] || {};
-    render();
+    renderCollections();
+    renderResults();
     loadMissingDescriptions([...favorites, ...history]);
   } catch (error) {
-    status.textContent = "Não foi possível consultar os dados do Edge. Verifique as permissões da extensão.";
+    status.textContent = "Não foi possível consultar os dados do Edge.";
     console.error(error);
   }
 }
 
-document.querySelector("#search-form").addEventListener("submit", event => { event.preventDefault(); render(); });
-googleSearchButton.addEventListener("click", () => {
-  const query = searchInput.value.trim();
-  if (query) window.location.href = `https://www.google.pt/search?q=${encodeURIComponent(query)}`;
-  else searchInput.focus();
-});
-searchInput.addEventListener("input", render);
-searchInput.addEventListener("keydown", event => {
-  if (event.key === "Enter") {
-    event.preventDefault();
-    const query = searchInput.value.trim();
-    if (!query) return;
-    if (event.altKey) {
-      window.location.href = `https://www.google.pt/search?q=${encodeURIComponent(query)}`;
-      return;
-    }
-    const firstMatch = findMatches(favorites, query)[0] || findMatches(history, query)[0];
-    window.location.href = firstMatch
-      ? firstMatch.url
-      : `https://www.google.pt/search?q=${encodeURIComponent(query)}`;
+function renderQuickFromShortcuts(items) {
+  const shortcuts = (items || []).filter(item => item.url).slice(0, 19);
+  if (!shortcuts.length) return renderQuickItems();
+  quickGrid.replaceChildren();
+  shortcuts.forEach(item => {
+    const link = document.createElement("a");
+    link.className = "quick-item";
+    link.href = item.url;
+    link.target = "_blank";
+    link.rel = "noopener";
+    const icon = createFaviconElement(item.url, "quick-icon");
+    const title = document.createElement("span");
+    title.className = "quick-title";
+    title.textContent = item.title || getHostname(item.url);
+    link.append(icon, title);
+    quickGrid.appendChild(link);
+  });
+}
+
+function setView(view) {
+  activeView = view;
+  document.querySelectorAll(".nav-button[data-view]").forEach(button => {
+    button.classList.toggle("active", button.dataset.view === view);
+  });
+  const collectionsSection = document.querySelector("#collections-section");
+  const workspaceSection = document.querySelector("#workspace-section");
+  const quickSection = document.querySelector("#quick-section");
+  if (view === "colecoes") {
+    collectionsSection.classList.remove("hidden");
+    workspaceSection.classList.add("hidden");
+    quickSection.classList.add("hidden");
+    document.querySelector("#greeting").textContent = "Coleções";
+    renderCollections();
+  } else {
+    collectionsSection.classList.add("hidden");
+    workspaceSection.classList.remove("hidden");
+    quickSection.classList.remove("hidden");
+    setGreeting();
+    activeSource = view === "todos" ? "todos" : view;
+    document.querySelectorAll(".filter-button").forEach(button => {
+      button.classList.toggle("active", button.dataset.source === activeSource);
+    });
+    renderResults();
   }
-});
-document.querySelector("#about").addEventListener("click", () => {
-  status.textContent = "Esta extensão consulta diretamente os favoritos e o histórico deste perfil Edge.";
-});
-document.querySelector("#shortcut-cancel").addEventListener("click", closeShortcutModal);
-renameShortcutButton.addEventListener("click", openRenameModal);
-document.querySelector("#rename-cancel").addEventListener("click", closeRenameModal);
-renameModal.addEventListener("click", event => {
-  if (event.target === renameModal) closeRenameModal();
-});
-renameForm.addEventListener("submit", async event => {
+}
+
+function setGreeting() {
+  const heading = document.querySelector("#greeting");
+  heading.replaceChildren(
+    "Encontra o ",
+    Object.assign(document.createElement("span"), { className: "accent", textContent: "link" }),
+    " certo."
+  );
+}
+
+function renderCollections() {
+  const grid = document.querySelector("#collections-grid");
+  grid.replaceChildren();
+  if (!collections.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty";
+    empty.textContent = "Ainda não existem coleções.";
+    grid.appendChild(empty);
+    return;
+  }
+  collections.forEach(collection => {
+    const card = document.createElement("article");
+    card.className = "collection-card";
+    const title = document.createElement("h3");
+    title.textContent = collection.name;
+    const count = document.createElement("div");
+    count.className = "collection-count";
+    count.textContent = `${collection.urls.length} link${collection.urls.length === 1 ? "" : "s"}`;
+    const preview = document.createElement("div");
+    preview.className = "collection-preview";
+    collection.urls.slice(0, 3).forEach(url => {
+      const item = [...favorites, ...history].find(link => stripQuery(link.url) === stripQuery(url));
+      const line = document.createElement("span");
+      line.textContent = item?.title || getHostname(url);
+      preview.appendChild(line);
+    });
+    const actions = document.createElement("div");
+    actions.className = "collection-actions";
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.textContent = "Editar";
+    edit.addEventListener("click", () => openCollectionModal(collection));
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Eliminar";
+    remove.addEventListener("click", () => {
+      collections = collections.filter(item => item.id !== collection.id);
+      saveStorage();
+      renderCollections();
+    });
+    actions.append(edit, remove);
+    card.append(title, count, preview, actions);
+    grid.appendChild(card);
+  });
+}
+
+function openFavoriteModal(url = "", name = "") {
+  editingFavorite = null;
+  document.querySelector("#favorite-modal-title").textContent = "Adicionar favorito";
+  document.querySelector("#favorite-confirm").textContent = "Adicionar";
+  favoriteError.textContent = "";
+  favoriteNameInput.value = name;
+  favoriteUrlInput.value = url;
+  const key = stripQuery(url);
+  favoriteTagsInput.value = (tagsByUrl[key] || []).join(", ");
+  renderTagSuggestions(url);
+  favoriteModal.classList.remove("hidden");
+  favoriteNameInput.focus();
+}
+
+function closeFavoriteModal() {
+  favoriteModal.classList.add("hidden");
+  editingFavorite = null;
+}
+
+function renderTagSuggestions(url) {
+  const container = document.querySelector("#tag-suggestions");
+  container.replaceChildren();
+  suggestedTags(url).forEach(tag => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "tag-suggestion";
+    button.textContent = `+ ${tag}`;
+    button.addEventListener("click", () => {
+      const tags = favoriteTagsInput.value.split(",").map(value => value.trim()).filter(Boolean);
+      if (!tags.some(value => normalize(value) === normalize(tag))) {
+        tags.push(tag);
+        favoriteTagsInput.value = tags.join(", ");
+      }
+    });
+    container.appendChild(button);
+  });
+}
+
+async function addFavorite(rawUrl, name, tagValues) {
+  const url = new URL(rawUrl);
+  if (!/^https?:$/.test(url.protocol)) throw new Error("O link deve começar por http:// ou https://.");
+  if (typeof chrome === "undefined" || !chrome.bookmarks) throw new Error("A página precisa de ser aberta através da extensão Edge.");
+  const duplicate = await chrome.bookmarks.search({ url: url.href });
+  if (duplicate.length) throw new Error("Este link já existe nos favoritos.");
+  const tree = await chrome.bookmarks.getTree();
+  const bar = findBookmarkBar(tree);
+  if (!bar) throw new Error("Barra de favoritos não encontrada.");
+  const organized = findFolderByTitle(bar, "Organizados") || await chrome.bookmarks.create({ parentId: bar.id, title: "Organizados" });
+  const hostname = baseDomain(url.hostname);
+  const domainFolder = findFolderByTitle(organized, hostname) || await chrome.bookmarks.create({ parentId: organized.id, title: hostname });
+  await chrome.bookmarks.create({ parentId: domainFolder.id, title: name || url.hostname, url: url.href });
+  tagsByUrl[stripQuery(url.href)] = tagValues;
+  await saveStorage();
+  await loadBrowserData();
+}
+
+function baseDomain(hostname) {
+  const parts = hostname.replace(/^www\./, "").split(".");
+  if (parts.length <= 2) return parts.join(".");
+  return parts.slice(-2).join(".");
+}
+
+function openCollectionModal(collection = null) {
+  editingCollection = collection;
+  document.querySelector("#collection-modal-title").textContent = collection ? "Editar coleção" : "Criar coleção";
+  document.querySelector("#collection-name").value = collection?.name || "";
+  document.querySelector("#collection-links").value = collection?.urls.join(", ") || "";
+  document.querySelector("#collection-error").textContent = "";
+  document.querySelector("#collection-modal").classList.remove("hidden");
+  document.querySelector("#collection-name").focus();
+}
+
+function closeCollectionModal() {
+  document.querySelector("#collection-modal").classList.add("hidden");
+  editingCollection = null;
+}
+
+function debounceRender() {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(renderResults, 80);
+}
+
+document.querySelector("#search-form").addEventListener("submit", event => {
   event.preventDefault();
-  const title = shortcutTitleInput.value.trim();
-  const urlStr = shortcutUrlEditInput.value.trim();
-  if (!title || !renameTarget || !urlStr) return;
-  let url;
-  try {
-    url = new URL(urlStr);
-  } catch {
-    renameError.textContent = "Introduza um link válido.";
+  renderResults();
+});
+searchInput.addEventListener("input", debounceRender);
+window.addEventListener("resize", debounceRender);
+searchInput.addEventListener("keydown", event => {
+  if (event.altKey && event.key === "Enter" && searchInput.value.trim()) {
+    event.preventDefault();
+    window.open(`https://www.google.pt/search?q=${encodeURIComponent(searchInput.value.trim())}`, "_blank", "noopener");
     return;
   }
-  if (!/^https?:$/.test(url.protocol)) {
-    renameError.textContent = "O link deve começar por http:// ou https://.";
-    return;
+  if (event.key === "Escape") {
+    searchInput.value = "";
+    selectedIndex = -1;
+    renderResults();
   }
+  if (event.key === "ArrowDown") {
+    event.preventDefault();
+    selectedIndex = Math.min(renderedResults.length - 1, selectedIndex + 1);
+    renderResults();
+  }
+  if (event.key === "ArrowUp") {
+    event.preventDefault();
+    selectedIndex = Math.max(0, selectedIndex - 1);
+    renderResults();
+  }
+  if (event.key === "Enter" && selectedIndex >= 0) {
+    event.preventDefault();
+    const item = renderedResults[selectedIndex];
+    if (item) event.ctrlKey ? window.open(item.url, "_blank", "noopener") : (window.location.href = item.url);
+  } else if (event.key === "Enter" && searchInput.value.trim()) {
+    event.preventDefault();
+    const item = renderedResults[0];
+    if (item) event.ctrlKey ? window.open(item.url, "_blank", "noopener") : (window.location.href = item.url);
+  }
+});
+document.addEventListener("keydown", event => {
+  if (event.ctrlKey && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    searchInput.focus();
+    searchInput.select();
+  }
+});
+
+document.querySelectorAll("[data-view]").forEach(button => {
+  button.addEventListener("click", () => setView(button.dataset.view));
+});
+document.querySelectorAll(".filter-button").forEach(button => {
+  button.addEventListener("click", () => {
+    activeSource = button.dataset.source;
+    document.querySelectorAll(".filter-button").forEach(item => item.classList.toggle("active", item === button));
+    renderResults();
+  });
+});
+document.querySelector("#quick-view-all").addEventListener("click", () => setView("favoritos"));
+const addFavoriteButton = document.querySelector("#add-favorite");
+if (addFavoriteButton) {
+  addFavoriteButton.addEventListener("click", () => openFavoriteModal(searchInput.value.match(/^https?:\/\//i)?.[0] ? searchInput.value : ""));
+}
+document.querySelector("#favorite-cancel").addEventListener("click", closeFavoriteModal);
+favoriteModal.addEventListener("click", event => { if (event.target === favoriteModal) closeFavoriteModal(); });
+favoriteUrlInput.addEventListener("input", () => renderTagSuggestions(favoriteUrlInput.value));
+favoriteForm.addEventListener("submit", async event => {
+  event.preventDefault();
   try {
-    await chrome.bookmarks.update(renameTarget.id, { title, url: url.href });
-    closeRenameModal();
-    renameTarget = null;
-    await loadBrowserData();
+    const url = new URL(favoriteUrlInput.value.trim());
+    const name = favoriteNameInput.value.trim();
+    const tagValues = [...new Set(favoriteTagsInput.value.split(",").map(tag => tag.trim()).filter(Boolean))];
+    if (editingFavorite) {
+      await chrome.bookmarks.update(editingFavorite.id, { title: name, url: url.href });
+      tagsByUrl[stripQuery(url.href)] = tagValues;
+      await saveStorage();
+      closeFavoriteModal();
+      await loadBrowserData();
+    } else {
+      await addFavorite(url.href, name, tagValues);
+      closeFavoriteModal();
+    }
   } catch (error) {
-    renameError.textContent = "Não foi possível guardar as alterações.";
+    favoriteError.textContent = error instanceof TypeError ? "Introduza um link válido." : error.message;
+  }
+});
+
+document.querySelector("#create-collection").addEventListener("click", () => openCollectionModal());
+document.querySelector("#collection-cancel").addEventListener("click", closeCollectionModal);
+document.querySelector("#collection-modal").addEventListener("click", event => {
+  if (event.target === document.querySelector("#collection-modal")) closeCollectionModal();
+});
+document.querySelector("#collection-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const name = document.querySelector("#collection-name").value.trim();
+  const urls = [...new Set(document.querySelector("#collection-links").value.split(",").map(value => value.trim()).filter(Boolean))];
+  if (!name) {
+    document.querySelector("#collection-error").textContent = "Introduza um nome.";
+    return;
+  }
+  if (editingCollection) {
+    editingCollection.name = name;
+    editingCollection.urls = urls;
+  } else {
+    collections.push({ id: `collection-${Date.now()}`, name, urls });
+  }
+  await saveStorage();
+  closeCollectionModal();
+  renderCollections();
+});
+
+document.querySelector("#edit-result").addEventListener("click", () => {
+  if (!selectedContextFavorite) return;
+  editingFavorite = selectedContextFavorite;
+  document.querySelector("#favorite-modal-title").textContent = "Editar favorito";
+  document.querySelector("#favorite-confirm").textContent = "Guardar";
+  favoriteNameInput.value = selectedContextFavorite.title || "";
+  favoriteUrlInput.value = selectedContextFavorite.url;
+  favoriteTagsInput.value = (tagsFor(selectedContextFavorite)).join(", ");
+  renderTagSuggestions(selectedContextFavorite.url);
+  favoriteError.textContent = "";
+  favoriteModal.classList.remove("hidden");
+  contextMenu.classList.add("hidden");
+});
+document.querySelector("#save-result").addEventListener("click", async () => {
+  if (!selectedContextItem) return;
+  try {
+    await addFavorite(selectedContextItem.url, selectedContextItem.title, tagsFor(selectedContextItem));
+    contextMenu.classList.add("hidden");
+  } catch (error) {
+    status.textContent = error.message || "Não foi possível adicionar o favorito.";
     console.error(error);
   }
 });
-removeShortcutButton.addEventListener("click", async () => {
-  if (!selectedShortcut || typeof chrome === "undefined" || !chrome.bookmarks) return;
-  const item = selectedShortcut;
-  closeShortcutMenu();
+document.querySelector("#remove-result").addEventListener("click", async () => {
+  if (!selectedContextFavorite || typeof chrome === "undefined" || !chrome.bookmarks) return;
   try {
-    await chrome.bookmarks.remove(item.id);
-    await loadBrowserData();
-  } catch (error) {
-    status.textContent = "Não foi possível remover o atalho.";
-    console.error(error);
-  }
-});
-editResultFavoriteButton.addEventListener("click", () => {
-  if (selectedFavorite) openFavoriteEditModal(selectedFavorite);
-});
-removeResultFavoriteButton.addEventListener("click", async () => {
-  if (!selectedFavorite || typeof chrome === "undefined" || !chrome.bookmarks) return;
-  const item = selectedFavorite;
-  closeResultFavoriteMenu();
-  try {
-    await chrome.bookmarks.remove(item.id);
+    await chrome.bookmarks.remove(selectedContextFavorite.id);
+    contextMenu.classList.add("hidden");
     await loadBrowserData();
   } catch (error) {
     status.textContent = "Não foi possível eliminar o favorito.";
@@ -768,90 +955,42 @@ removeResultFavoriteButton.addEventListener("click", async () => {
   }
 });
 document.addEventListener("click", event => {
-  if (!shortcutMenu.contains(event.target)) closeShortcutMenu();
-  if (!resultFavoriteMenu.contains(event.target)) closeResultFavoriteMenu();
+  if (!contextMenu.contains(event.target)) contextMenu.classList.add("hidden");
 });
-shortcutModal.addEventListener("click", event => {
-  if (event.target === shortcutModal) closeShortcutModal();
+
+document.querySelector("#settings-button").addEventListener("click", () => document.querySelector("#settings-modal").classList.remove("hidden"));
+document.querySelector("#settings-close").addEventListener("click", () => document.querySelector("#settings-modal").classList.add("hidden"));
+document.querySelector("#settings-modal").addEventListener("click", event => {
+  if (event.target === document.querySelector("#settings-modal")) document.querySelector("#settings-modal").classList.add("hidden");
 });
-shortcutForm.addEventListener("submit", async event => {
+
+document.querySelector("#shortcut-cancel").addEventListener("click", () => document.querySelector("#shortcut-modal").classList.add("hidden"));
+document.querySelector("#shortcut-form").addEventListener("submit", async event => {
   event.preventDefault();
-  shortcutError.textContent = "";
-  let url;
+  const error = document.querySelector("#shortcut-error");
   try {
-    url = new URL(shortcutUrlInput.value.trim());
-  } catch {
-    shortcutError.textContent = "Introduza um link válido.";
-    return;
-  }
-  if (!/^https?:$/.test(url.protocol)) {
-    shortcutError.textContent = "O link deve começar por http:// ou https://.";
-    return;
-  }
-  if (typeof chrome === "undefined" || !chrome.bookmarks) {
-    shortcutError.textContent = "A página precisa de ser aberta através da extensão Edge.";
-    return;
-  }
-  try {
+    const url = new URL(document.querySelector("#shortcut-url").value.trim());
+    if (!/^https?:$/.test(url.protocol)) throw new Error("O link deve começar por http:// ou https://.");
     const tree = await chrome.bookmarks.getTree();
-    const shortcutsFolder = await getShortcutsFolder(tree);
-    if (!shortcutsFolder) {
-      shortcutError.textContent = "Não foi possível criar a pasta favorites-search nos favoritos.";
-      return;
-    }
-    await chrome.bookmarks.create({
-      parentId: shortcutsFolder.id,
-      title: url.hostname,
-      url: url.href
-    });
-    closeShortcutModal();
+    const bar = findBookmarkBar(tree);
+    if (!bar) throw new Error("Barra de favoritos não encontrada.");
+    const folder = findFolderByTitle(bar, "favorites-search") || await chrome.bookmarks.create({ parentId: bar.id, title: "favorites-search" });
+    await chrome.bookmarks.create({ parentId: folder.id, title: url.hostname, url: url.href });
+    document.querySelector("#shortcut-modal").classList.add("hidden");
     await loadBrowserData();
-  } catch (error) {
-    shortcutError.textContent = "Não foi possível guardar o atalho.";
-    console.error(error);
+  } catch (caught) {
+    error.textContent = caught.message || "Não foi possível adicionar o atalho.";
   }
 });
-document.querySelector("#add-favorite").addEventListener("click", () => {
-  const query = searchInput.value.trim();
-  if (/^https?:\/\//i.test(query)) return openFavoriteModal(query);
-  const saved = new Set(favorites.map(item => stripQuery(item.url)));
-  const match = findMatches(history, query).find(item => !saved.has(stripQuery(item.url)));
-  openFavoriteModal(match?.url || "", match?.title || "");
-});
-document.querySelector("#favorite-cancel").addEventListener("click", closeFavoriteModal);
-favoriteModal.addEventListener("click", event => {
-  if (event.target === favoriteModal) closeFavoriteModal();
-});
-favoriteForm.addEventListener("submit", async event => {
-  event.preventDefault();
-  favoriteError.textContent = editingFavorite ? "A guardar…" : "A adicionar…";
-  try {
-    if (editingFavorite) {
-      const url = new URL(favoriteUrlInput.value.trim());
-      if (!/^https?:$/.test(url.protocol)) throw new Error("O link deve começar por http:// ou https://.");
-      await chrome.bookmarks.update(editingFavorite.id, {
-        title: favoriteNameInput.value.trim(),
-        url: url.href
-      });
-      closeFavoriteModal();
-      await loadBrowserData();
-    } else {
-      await addFavorite(favoriteUrlInput.value.trim(), favoriteNameInput.value.trim());
-      closeFavoriteModal();
-    }
-  } catch (error) {
-    favoriteError.textContent = error instanceof TypeError ? "Introduza um link válido." : error.message;
-  }
-});
+
 function setupBookmarkListeners() {
   if (typeof chrome === "undefined" || !chrome.bookmarks) return;
-  const reload = () => loadBrowserData();
-  chrome.bookmarks.onCreated.addListener(reload);
-  chrome.bookmarks.onRemoved.addListener(reload);
-  chrome.bookmarks.onChanged.addListener(reload);
-  chrome.bookmarks.onMoved.addListener(reload);
+  ["onCreated", "onRemoved", "onChanged", "onMoved"].forEach(eventName => {
+    chrome.bookmarks[eventName]?.addListener(loadBrowserData);
+  });
 }
 
+setGreeting();
 loadBrowserData();
 setupBookmarkListeners();
 searchInput.focus();
