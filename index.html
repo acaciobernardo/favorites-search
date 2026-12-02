@@ -350,20 +350,6 @@
     .recent-meta { margin-top: 3px; color: var(--muted); font-size: 11px; }
     .empty { margin: 18px 0; color: var(--muted); }
     .hidden { display: none !important; }
-    .collections-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
-    .collection-card {
-      min-height: 132px;
-      padding: 14px;
-      border: 1px solid var(--line);
-      border-radius: 10px;
-      background: var(--surface);
-    }
-    .collection-card h3 { margin: 0 0 4px; font-size: 15px; }
-    .collection-count { color: var(--muted); font-size: 12px; }
-    .collection-preview { display: grid; gap: 4px; margin-top: 12px; color: #475569; font-size: 12px; }
-    .collection-preview span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .collection-actions { display: flex; justify-content: flex-end; gap: 4px; margin-top: 10px; }
-    .collection-actions button { border: 0; border-radius: 6px; background: #f1f5f9; color: #475569; }
     .context-menu {
       position: fixed;
       z-index: 20;
@@ -487,7 +473,6 @@
       </div>
       <div class="topbar-actions">
         <span class="shortcut-key" aria-hidden="true">Ctrl + K</span>
-        <button class="text-button" type="button" data-view="colecoes">Coleções</button>
         <button id="settings-button" class="icon-button" type="button" title="Definições" aria-label="Definições">⚙</button>
       </div>
     </header>
@@ -528,10 +513,6 @@
           </div>
         </section>
 
-        <section id="collections-section" class="section hidden">
-          <div class="section-heading"><h2>Coleções</h2><button id="create-collection" class="text-button" type="button">+ Criar coleção</button></div>
-          <div id="collections-grid" class="collections-grid"></div>
-        </section>
         <p id="status" class="empty" aria-live="polite"></p>
       </div>
     </main>
@@ -555,16 +536,6 @@
     </form>
   </div>
 
-  <div id="collection-modal" class="modal-backdrop hidden">
-    <form id="collection-form" class="modal" role="dialog" aria-modal="true" aria-labelledby="collection-modal-title">
-      <h2 id="collection-modal-title">Criar coleção</h2>
-      <label for="collection-name">Nome da coleção</label><input id="collection-name" type="text" required>
-      <label for="collection-links">Links da coleção</label><input id="collection-links" type="text" placeholder="URLs separados por vírgula">
-      <p id="collection-error" class="modal-error" aria-live="polite"></p>
-      <div class="modal-actions"><button id="collection-cancel" type="button">Cancelar</button><button class="confirm" type="submit">Guardar</button></div>
-    </form>
-  </div>
-
   <div id="shortcut-modal" class="modal-backdrop hidden">
     <form id="shortcut-form" class="modal" role="dialog" aria-modal="true" aria-labelledby="shortcut-modal-title">
       <h2 id="shortcut-modal-title">Adicionar atalho</h2>
@@ -578,7 +549,7 @@
     <form id="settings-form" class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
       <h2 id="settings-modal-title">Definições</h2>
       <p>Os favoritos e o histórico são consultados diretamente no perfil Edge ativo.</p>
-      <p>As coleções e tags são guardadas localmente nesta extensão. Os favoritos continuam a usar a API do browser.</p>
+      <p>As tags são guardadas localmente nesta extensão. Os favoritos continuam a usar a API do browser.</p>
       <div class="modal-actions"><button id="settings-close" type="button">Fechar</button></div>
     </form>
   </div>

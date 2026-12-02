@@ -2,20 +2,16 @@ let favorites = [];
 let history = [];
 let descriptions = {};
 let tagsByUrl = {};
-let collections = [];
-let activeView = "todos";
 let activeSource = "todos";
 let renderedResults = [];
 let selectedIndex = -1;
 let editingFavorite = null;
-let editingCollection = null;
 let selectedContextFavorite = null;
 let selectedContextItem = null;
 let searchTimer = null;
 
 const STORAGE_DESCRIPTIONS = "pageDescriptions";
 const STORAGE_TAGS = "favoritesSearchTags";
-const STORAGE_COLLECTIONS = "favoritesSearchCollections";
 const ICON_RETRY_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 const expandedDomains = new Set();
 const iconResolutionCache = new Map();
@@ -541,10 +537,9 @@ function renderResults() {
 
 async function loadStorage() {
   if (typeof chrome === "undefined" || !chrome.storage) return;
-  const stored = await chrome.storage.local.get([STORAGE_DESCRIPTIONS, STORAGE_TAGS, STORAGE_COLLECTIONS]);
+  const stored = await chrome.storage.local.get([STORAGE_DESCRIPTIONS, STORAGE_TAGS]);
   descriptions = stored[STORAGE_DESCRIPTIONS] || {};
   tagsByUrl = stored[STORAGE_TAGS] || {};
-  collections = stored[STORAGE_COLLECTIONS] || [];
 }
 
 async function loadMissingDescriptions(items) {
@@ -591,8 +586,7 @@ async function loadMissingDescriptions(items) {
 async function saveStorage() {
   if (typeof chrome === "undefined" || !chrome.storage) return;
   await chrome.storage.local.set({
-    [STORAGE_TAGS]: tagsByUrl,
-    [STORAGE_COLLECTIONS]: collections
+    [STORAGE_TAGS]: tagsByUrl
   });
 }
 
@@ -620,7 +614,6 @@ async function loadBrowserData() {
       visitCount: item.visitCount || 0,
       source: "history"
     }));
-    renderCollections();
     renderResults();
     loadMissingDescriptions([...favorites, ...history]);
   } catch (error) {
@@ -649,30 +642,12 @@ function renderQuickFromShortcuts(items) {
 }
 
 function setView(view) {
-  activeView = view;
-  document.querySelectorAll(".nav-button[data-view]").forEach(button => {
-    button.classList.toggle("active", button.dataset.view === view);
+  setGreeting();
+  activeSource = view === "todos" ? "todos" : view;
+  document.querySelectorAll(".filter-button").forEach(button => {
+    button.classList.toggle("active", button.dataset.source === activeSource);
   });
-  const collectionsSection = document.querySelector("#collections-section");
-  const workspaceSection = document.querySelector("#workspace-section");
-  const quickSection = document.querySelector("#quick-section");
-  if (view === "colecoes") {
-    collectionsSection.classList.remove("hidden");
-    workspaceSection.classList.add("hidden");
-    quickSection.classList.add("hidden");
-    document.querySelector("#greeting").textContent = "Coleções";
-    renderCollections();
-  } else {
-    collectionsSection.classList.add("hidden");
-    workspaceSection.classList.remove("hidden");
-    quickSection.classList.remove("hidden");
-    setGreeting();
-    activeSource = view === "todos" ? "todos" : view;
-    document.querySelectorAll(".filter-button").forEach(button => {
-      button.classList.toggle("active", button.dataset.source === activeSource);
-    });
-    renderResults();
-  }
+  renderResults();
 }
 
 function setGreeting() {
@@ -682,52 +657,6 @@ function setGreeting() {
     Object.assign(document.createElement("span"), { className: "accent", textContent: "link" }),
     " certo."
   );
-}
-
-function renderCollections() {
-  const grid = document.querySelector("#collections-grid");
-  grid.replaceChildren();
-  if (!collections.length) {
-    const empty = document.createElement("p");
-    empty.className = "empty";
-    empty.textContent = "Ainda não existem coleções.";
-    grid.appendChild(empty);
-    return;
-  }
-  collections.forEach(collection => {
-    const card = document.createElement("article");
-    card.className = "collection-card";
-    const title = document.createElement("h3");
-    title.textContent = collection.name;
-    const count = document.createElement("div");
-    count.className = "collection-count";
-    count.textContent = `${collection.urls.length} link${collection.urls.length === 1 ? "" : "s"}`;
-    const preview = document.createElement("div");
-    preview.className = "collection-preview";
-    collection.urls.slice(0, 3).forEach(url => {
-      const item = [...favorites, ...history].find(link => stripQuery(link.url) === stripQuery(url));
-      const line = document.createElement("span");
-      line.textContent = item?.title || getHostname(url);
-      preview.appendChild(line);
-    });
-    const actions = document.createElement("div");
-    actions.className = "collection-actions";
-    const edit = document.createElement("button");
-    edit.type = "button";
-    edit.textContent = "Editar";
-    edit.addEventListener("click", () => openCollectionModal(collection));
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.textContent = "Eliminar";
-    remove.addEventListener("click", () => {
-      collections = collections.filter(item => item.id !== collection.id);
-      saveStorage();
-      renderCollections();
-    });
-    actions.append(edit, remove);
-    card.append(title, count, preview, actions);
-    grid.appendChild(card);
-  });
 }
 
 function openFavoriteModal(url = "", name = "") {
@@ -792,21 +721,6 @@ function baseDomain(hostname) {
   return parts.slice(-2).join(".");
 }
 
-function openCollectionModal(collection = null) {
-  editingCollection = collection;
-  document.querySelector("#collection-modal-title").textContent = collection ? "Editar coleção" : "Criar coleção";
-  document.querySelector("#collection-name").value = collection?.name || "";
-  document.querySelector("#collection-links").value = collection?.urls.join(", ") || "";
-  document.querySelector("#collection-error").textContent = "";
-  document.querySelector("#collection-modal").classList.remove("hidden");
-  document.querySelector("#collection-name").focus();
-}
-
-function closeCollectionModal() {
-  document.querySelector("#collection-modal").classList.add("hidden");
-  editingCollection = null;
-}
-
 function debounceRender() {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(renderResults, 80);
@@ -857,9 +771,6 @@ document.addEventListener("keydown", event => {
   }
 });
 
-document.querySelectorAll("[data-view]").forEach(button => {
-  button.addEventListener("click", () => setView(button.dataset.view));
-});
 document.querySelectorAll(".filter-button").forEach(button => {
   button.addEventListener("click", () => {
     activeSource = button.dataset.source;
@@ -894,30 +805,6 @@ favoriteForm.addEventListener("submit", async event => {
   } catch (error) {
     favoriteError.textContent = error instanceof TypeError ? "Introduza um link válido." : error.message;
   }
-});
-
-document.querySelector("#create-collection").addEventListener("click", () => openCollectionModal());
-document.querySelector("#collection-cancel").addEventListener("click", closeCollectionModal);
-document.querySelector("#collection-modal").addEventListener("click", event => {
-  if (event.target === document.querySelector("#collection-modal")) closeCollectionModal();
-});
-document.querySelector("#collection-form").addEventListener("submit", async event => {
-  event.preventDefault();
-  const name = document.querySelector("#collection-name").value.trim();
-  const urls = [...new Set(document.querySelector("#collection-links").value.split(",").map(value => value.trim()).filter(Boolean))];
-  if (!name) {
-    document.querySelector("#collection-error").textContent = "Introduza um nome.";
-    return;
-  }
-  if (editingCollection) {
-    editingCollection.name = name;
-    editingCollection.urls = urls;
-  } else {
-    collections.push({ id: `collection-${Date.now()}`, name, urls });
-  }
-  await saveStorage();
-  closeCollectionModal();
-  renderCollections();
 });
 
 document.querySelector("#edit-result").addEventListener("click", () => {
