@@ -6,6 +6,8 @@ let activeSource = "todos";
 let renderedResults = [];
 let selectedIndex = -1;
 let editingFavorite = null;
+let selectedShortcut = null;
+let renameTarget = null;
 let favoriteAddSource = "";
 let favoriteAddSourceUrl = "";
 let toastTimer = null;
@@ -32,6 +34,12 @@ const favoriteUrlInput = document.querySelector("#favorite-url");
 const favoriteTagsInput = document.querySelector("#favorite-tags");
 const favoriteError = document.querySelector("#favorite-error");
 const contextMenu = document.querySelector("#context-menu");
+const shortcutContextMenu = document.querySelector("#shortcut-context-menu");
+const renameShortcutModal = document.querySelector("#rename-shortcut-modal");
+const renameShortcutForm = document.querySelector("#rename-shortcut-form");
+const shortcutTitleInput = document.querySelector("#shortcut-title-input");
+const shortcutUrlEditInput = document.querySelector("#shortcut-url-edit");
+const renameShortcutError = document.querySelector("#rename-shortcut-error");
 
 function normalize(value) {
   return String(value || "").toLocaleLowerCase("pt-PT").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
@@ -349,6 +357,7 @@ function renderQuickItems() {
     empty.textContent = "Os teus favoritos aparecerão aqui.";
     quickGrid.appendChild(empty);
   }
+  quickGrid.appendChild(createQuickAddButton());
 }
 
 function openResult(event, item) {
@@ -635,6 +644,8 @@ function renderQuickFromShortcuts(items) {
     link.href = item.url;
     link.target = "_blank";
     link.rel = "noopener";
+    link.title = item.title || item.url;
+    link.addEventListener("contextmenu", event => openShortcutActions(event, item));
     const icon = createFaviconElement(item.url, "quick-icon");
     const title = document.createElement("span");
     title.className = "quick-title";
@@ -642,6 +653,54 @@ function renderQuickFromShortcuts(items) {
     link.append(icon, title);
     quickGrid.appendChild(link);
   });
+  quickGrid.appendChild(createQuickAddButton());
+}
+
+function createQuickAddButton() {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "quick-item quick-add";
+  button.setAttribute("aria-label", "Adicionar acesso rápido");
+  const icon = document.createElement("span");
+  icon.className = "quick-icon";
+  icon.setAttribute("aria-hidden", "true");
+  icon.textContent = "+";
+  const title = document.createElement("span");
+  title.className = "quick-title";
+  title.textContent = "Adicionar";
+  button.append(icon, title);
+  button.addEventListener("click", openShortcutModal);
+  return button;
+}
+
+function openShortcutActions(event, item) {
+  event.preventDefault();
+  event.stopPropagation();
+  selectedShortcut = item;
+  shortcutContextMenu.style.left = `${Math.max(8, Math.min(event.clientX, window.innerWidth - 158))}px`;
+  shortcutContextMenu.style.top = `${Math.max(8, Math.min(event.clientY, window.innerHeight - 90))}px`;
+  shortcutContextMenu.classList.remove("hidden");
+}
+
+function closeShortcutActions() {
+  shortcutContextMenu.classList.add("hidden");
+  selectedShortcut = null;
+}
+
+function openRenameShortcutModal() {
+  if (!selectedShortcut) return;
+  renameTarget = selectedShortcut;
+  shortcutTitleInput.value = renameTarget.title || "";
+  shortcutUrlEditInput.value = renameTarget.url || "";
+  renameShortcutError.textContent = "";
+  closeShortcutActions();
+  renameShortcutModal.classList.remove("hidden");
+  shortcutTitleInput.focus();
+}
+
+function closeRenameShortcutModal() {
+  renameShortcutModal.classList.add("hidden");
+  renameTarget = null;
 }
 
 function setView(view) {
@@ -683,6 +742,18 @@ function closeFavoriteModal() {
   editingFavorite = null;
   favoriteAddSource = "";
   favoriteAddSourceUrl = "";
+}
+
+function openShortcutModal() {
+  const form = document.querySelector("#shortcut-form");
+  form.reset();
+  document.querySelector("#shortcut-error").textContent = "";
+  document.querySelector("#shortcut-modal").classList.remove("hidden");
+  document.querySelector("#shortcut-url").focus();
+}
+
+function closeShortcutModal() {
+  document.querySelector("#shortcut-modal").classList.add("hidden");
 }
 
 function showToast(message) {
@@ -867,7 +938,10 @@ document.querySelector("#settings-modal").addEventListener("click", event => {
   if (event.target === document.querySelector("#settings-modal")) document.querySelector("#settings-modal").classList.add("hidden");
 });
 
-document.querySelector("#shortcut-cancel").addEventListener("click", () => document.querySelector("#shortcut-modal").classList.add("hidden"));
+document.querySelector("#shortcut-cancel").addEventListener("click", closeShortcutModal);
+document.querySelector("#shortcut-modal").addEventListener("click", event => {
+  if (event.target === document.querySelector("#shortcut-modal")) closeShortcutModal();
+});
 document.querySelector("#shortcut-form").addEventListener("submit", async event => {
   event.preventDefault();
   const error = document.querySelector("#shortcut-error");
@@ -879,10 +953,62 @@ document.querySelector("#shortcut-form").addEventListener("submit", async event 
     if (!bar) throw new Error("Barra de favoritos não encontrada.");
     const folder = findFolderByTitle(bar, "favorites-search") || await chrome.bookmarks.create({ parentId: bar.id, title: "favorites-search" });
     await chrome.bookmarks.create({ parentId: folder.id, title: url.hostname, url: url.href });
-    document.querySelector("#shortcut-modal").classList.add("hidden");
+    closeShortcutModal();
     await loadBrowserData();
   } catch (caught) {
     error.textContent = caught.message || "Não foi possível adicionar o atalho.";
+  }
+});
+document.querySelector("#shortcut-menu-edit").addEventListener("click", openRenameShortcutModal);
+document.querySelector("#shortcut-menu-remove").addEventListener("click", async () => {
+  const shortcut = selectedShortcut;
+  closeShortcutActions();
+  if (!shortcut || typeof chrome === "undefined" || !chrome.bookmarks) return;
+  try {
+    await chrome.bookmarks.remove(shortcut.id);
+    await loadBrowserData();
+  } catch (error) {
+    status.textContent = error.message || "Não foi possível remover o acesso rápido.";
+    console.error(error);
+  }
+});
+document.addEventListener("click", event => {
+  if (!shortcutContextMenu.contains(event.target)) closeShortcutActions();
+});
+document.querySelector("#rename-shortcut-cancel").addEventListener("click", closeRenameShortcutModal);
+renameShortcutModal.addEventListener("click", event => {
+  if (event.target === renameShortcutModal) closeRenameShortcutModal();
+});
+renameShortcutForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  const title = shortcutTitleInput.value.trim();
+  const rawUrl = shortcutUrlEditInput.value.trim();
+  if (!title) {
+    renameShortcutError.textContent = "Introduza um nome.";
+    return;
+  }
+  let url;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    renameShortcutError.textContent = "Introduza um link válido.";
+    return;
+  }
+  if (!/^https?:$/.test(url.protocol)) {
+    renameShortcutError.textContent = "O link deve começar por http:// ou https://.";
+    return;
+  }
+  if (!renameTarget) {
+    renameShortcutError.textContent = "Selecione um acesso rápido para editar.";
+    return;
+  }
+  try {
+    await chrome.bookmarks.update(renameTarget.id, { title, url: url.href });
+    closeRenameShortcutModal();
+    await loadBrowserData();
+  } catch (error) {
+    renameShortcutError.textContent = error.message || "Não foi possível guardar as alterações.";
+    console.error(error);
   }
 });
 

@@ -172,6 +172,9 @@
       text-decoration: none;
     }
     .quick-item:hover { border-color: #cbd5e1; }
+    .quick-add .quick-icon { border-style: dashed; background: transparent; color: var(--muted); font-size: 22px; font-weight: 400; }
+    .quick-add:hover .quick-icon { border-color: #93c5fd; background: var(--primary-soft); color: var(--primary); }
+    .quick-add:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
     .quick-icon {
       display: grid;
       width: 40px;
@@ -537,6 +540,10 @@
     <button id="edit-result" type="button" role="menuitem">Editar favorito</button>
     <button id="remove-result" class="danger" type="button" role="menuitem">Eliminar favorito</button>
   </div>
+  <div id="shortcut-context-menu" class="context-menu hidden" role="menu">
+    <button id="shortcut-menu-edit" type="button" role="menuitem">Editar acesso rápido</button>
+    <button id="shortcut-menu-remove" class="danger" type="button" role="menuitem">Remover acesso rápido</button>
+  </div>
 
   <div id="favorite-modal" class="modal-backdrop hidden">
     <form id="favorite-form" class="modal" role="dialog" aria-modal="true" aria-labelledby="favorite-modal-title">
@@ -556,6 +563,16 @@
       <label for="shortcut-url">Link do atalho</label><input id="shortcut-url" type="url" placeholder="https://exemplo.pt" required>
       <p id="shortcut-error" class="modal-error" aria-live="polite"></p>
       <div class="modal-actions"><button id="shortcut-cancel" type="button">Cancelar</button><button class="confirm" type="submit">Adicionar</button></div>
+    </form>
+  </div>
+
+  <div id="rename-shortcut-modal" class="modal-backdrop hidden">
+    <form id="rename-shortcut-form" class="modal" role="dialog" aria-modal="true" aria-labelledby="rename-shortcut-title">
+      <h2 id="rename-shortcut-title">Editar acesso rápido</h2>
+      <label for="shortcut-title-input">Nome do atalho</label><input id="shortcut-title-input" type="text" required>
+      <label for="shortcut-url-edit">Link do atalho</label><input id="shortcut-url-edit" type="url" placeholder="https://exemplo.pt" required>
+      <p id="rename-shortcut-error" class="modal-error" aria-live="polite"></p>
+      <div class="modal-actions"><button id="rename-shortcut-cancel" type="button">Cancelar</button><button class="confirm" type="submit">Guardar</button></div>
     </form>
   </div>
 
