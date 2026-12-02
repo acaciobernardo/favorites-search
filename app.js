@@ -749,7 +749,7 @@ function openShortcutModal() {
   form.reset();
   document.querySelector("#shortcut-error").textContent = "";
   document.querySelector("#shortcut-modal").classList.remove("hidden");
-  document.querySelector("#shortcut-url").focus();
+  document.querySelector("#shortcut-title").focus();
 }
 
 function closeShortcutModal() {
@@ -946,13 +946,15 @@ document.querySelector("#shortcut-form").addEventListener("submit", async event 
   event.preventDefault();
   const error = document.querySelector("#shortcut-error");
   try {
+    const title = document.querySelector("#shortcut-title").value.trim();
+    if (!title) throw new Error("Introduza um nome.");
     const url = new URL(document.querySelector("#shortcut-url").value.trim());
     if (!/^https?:$/.test(url.protocol)) throw new Error("O link deve começar por http:// ou https://.");
     const tree = await chrome.bookmarks.getTree();
     const bar = findBookmarkBar(tree);
     if (!bar) throw new Error("Barra de favoritos não encontrada.");
     const folder = findFolderByTitle(bar, "favorites-search") || await chrome.bookmarks.create({ parentId: bar.id, title: "favorites-search" });
-    await chrome.bookmarks.create({ parentId: folder.id, title: url.hostname, url: url.href });
+    await chrome.bookmarks.create({ parentId: folder.id, title, url: url.href });
     closeShortcutModal();
     await loadBrowserData();
   } catch (caught) {
