@@ -397,6 +397,20 @@
     .modal-actions .confirm { border-color: var(--primary); background: var(--primary); color: white; }
     .tag-suggestions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
     .tag-suggestion { border: 1px solid #bfdbfe; border-radius: 999px; background: var(--primary-soft); color: #1d4ed8; }
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      z-index: 40;
+      max-width: calc(100vw - 32px);
+      padding: 11px 16px;
+      transform: translateX(-50%);
+      border-radius: 8px;
+      background: #0f172a;
+      box-shadow: 0 8px 24px rgb(15 23 42 / 18%);
+      color: white;
+      text-align: center;
+    }
     .mobile-menu { display: none; }
     #quick-section .section-heading { display: none; }
     #quick-section { margin-top: 20px; }
@@ -553,6 +567,7 @@
       <div class="modal-actions"><button id="settings-close" type="button">Fechar</button></div>
     </form>
   </div>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   <div class="keyboard-footer" aria-hidden="true">
     <span><kbd>↑</kbd><kbd>↓</kbd> navegar</span>
     <span><kbd>↵</kbd> abrir</span>

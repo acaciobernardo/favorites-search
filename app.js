@@ -6,6 +6,9 @@ let activeSource = "todos";
 let renderedResults = [];
 let selectedIndex = -1;
 let editingFavorite = null;
+let favoriteAddSource = "";
+let favoriteAddSourceUrl = "";
+let toastTimer = null;
 let selectedContextFavorite = null;
 let selectedContextItem = null;
 let searchTimer = null;
@@ -356,7 +359,7 @@ function openResult(event, item) {
 function openResultActions(event, item) {
   event.preventDefault();
   event.stopPropagation();
-  const favorite = favorites.find(entry => stripQuery(entry.url) === stripQuery(item.url)) || null;
+  const favorite = favorites.find(entry => entry.url === item.url) || null;
   selectedContextFavorite = favorite;
   selectedContextItem = item;
   document.querySelector("#edit-result").hidden = !favorite;
@@ -413,7 +416,7 @@ function createResultCard(item, index, favoriteUrls) {
   const star = document.createElement("button");
   star.type = "button";
   star.className = "star-button";
-  const isFavorite = favoriteUrls.has(stripQuery(item.url));
+  const isFavorite = favoriteUrls.has(item.url);
   star.classList.toggle("favorite", isFavorite);
   star.textContent = isFavorite ? "★" : "☆";
   star.title = isFavorite ? "Favorito" : "Não é favorito";
@@ -421,7 +424,7 @@ function createResultCard(item, index, favoriteUrls) {
   star.addEventListener("click", event => {
     event.preventDefault();
     event.stopPropagation();
-    if (!isFavorite) openFavoriteModal(item.url, item.title);
+    if (!isFavorite) openFavoriteModal(item.url, item.title, item.source);
   });
   const badge = document.createElement("span");
   badge.className = `source-badge${item.source === "history" ? " history" : ""}`;
@@ -501,7 +504,7 @@ function renderResults() {
   const splitSources = activeSource === "todos" && window.innerWidth >= 1000;
   const recentPanel = document.querySelector("#recent-panel");
   const workspace = document.querySelector(".workspace-grid");
-  const favoriteUrls = new Set(favorites.map(favorite => stripQuery(favorite.url)));
+  const favoriteUrls = new Set(favorites.map(favorite => favorite.url));
 
   workspace.classList.toggle("split-sources", splitSources);
   recentPanel.classList.toggle("hidden", !splitSources);
@@ -659,8 +662,10 @@ function setGreeting() {
   );
 }
 
-function openFavoriteModal(url = "", name = "") {
+function openFavoriteModal(url = "", name = "", source = "") {
   editingFavorite = null;
+  favoriteAddSource = source;
+  favoriteAddSourceUrl = url;
   document.querySelector("#favorite-modal-title").textContent = "Adicionar favorito";
   document.querySelector("#favorite-confirm").textContent = "Adicionar";
   favoriteError.textContent = "";
@@ -676,6 +681,16 @@ function openFavoriteModal(url = "", name = "") {
 function closeFavoriteModal() {
   favoriteModal.classList.add("hidden");
   editingFavorite = null;
+  favoriteAddSource = "";
+  favoriteAddSourceUrl = "";
+}
+
+function showToast(message) {
+  const toast = document.querySelector("#toast");
+  toast.textContent = message;
+  toast.classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.add("hidden"), 3500);
 }
 
 function renderTagSuggestions(url) {
@@ -702,7 +717,7 @@ async function addFavorite(rawUrl, name, tagValues) {
   if (!/^https?:$/.test(url.protocol)) throw new Error("O link deve começar por http:// ou https://.");
   if (typeof chrome === "undefined" || !chrome.bookmarks) throw new Error("A página precisa de ser aberta através da extensão Edge.");
   const duplicate = await chrome.bookmarks.search({ url: url.href });
-  if (duplicate.length) throw new Error("Este link já existe nos favoritos.");
+  if (duplicate.some(item => item.url === url.href)) throw new Error("Este link já existe nos favoritos.");
   const tree = await chrome.bookmarks.getTree();
   const bar = findBookmarkBar(tree);
   if (!bar) throw new Error("Barra de favoritos não encontrada.");
@@ -799,8 +814,14 @@ favoriteForm.addEventListener("submit", async event => {
       closeFavoriteModal();
       await loadBrowserData();
     } else {
+      const source = favoriteAddSource === "history" && favoriteAddSourceUrl === url.href
+        ? favoriteAddSource
+        : "";
       await addFavorite(url.href, name, tagValues);
       closeFavoriteModal();
+      showToast(source === "history"
+        ? "Este link foi encontrado no Histórico e foi adicionado aos Favoritos."
+        : "Favorito adicionado.");
     }
   } catch (error) {
     favoriteError.textContent = error instanceof TypeError ? "Introduza um link válido." : error.message;
@@ -822,13 +843,8 @@ document.querySelector("#edit-result").addEventListener("click", () => {
 });
 document.querySelector("#save-result").addEventListener("click", async () => {
   if (!selectedContextItem) return;
-  try {
-    await addFavorite(selectedContextItem.url, selectedContextItem.title, tagsFor(selectedContextItem));
-    contextMenu.classList.add("hidden");
-  } catch (error) {
-    status.textContent = error.message || "Não foi possível adicionar o favorito.";
-    console.error(error);
-  }
+  openFavoriteModal(selectedContextItem.url, selectedContextItem.title, selectedContextItem.source);
+  contextMenu.classList.add("hidden");
 });
 document.querySelector("#remove-result").addEventListener("click", async () => {
   if (!selectedContextFavorite || typeof chrome === "undefined" || !chrome.bookmarks) return;
