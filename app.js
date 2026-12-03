@@ -8,9 +8,10 @@ let selectedIndex = -1;
 let editingFavorite = null;
 let selectedShortcut = null;
 let renameTarget = null;
+let addedFavorite = null;
+let addedFavoriteSource = "";
 let favoriteAddSource = "";
 let favoriteAddSourceUrl = "";
-let toastTimer = null;
 let selectedContextFavorite = null;
 let selectedContextItem = null;
 let searchTimer = null;
@@ -33,6 +34,11 @@ const favoriteNameInput = document.querySelector("#favorite-name");
 const favoriteUrlInput = document.querySelector("#favorite-url");
 const favoriteTagsInput = document.querySelector("#favorite-tags");
 const favoriteError = document.querySelector("#favorite-error");
+const addedFavoriteMessage = document.querySelector("#added-favorite-message");
+const moveFavoriteModal = document.querySelector("#move-favorite-modal");
+const moveFavoriteForm = document.querySelector("#move-favorite-form");
+const favoriteFolderSelect = document.querySelector("#favorite-folder-select");
+const moveFavoriteError = document.querySelector("#move-favorite-error");
 const contextMenu = document.querySelector("#context-menu");
 const shortcutContextMenu = document.querySelector("#shortcut-context-menu");
 const renameShortcutModal = document.querySelector("#rename-shortcut-modal");
@@ -756,12 +762,63 @@ function closeShortcutModal() {
   document.querySelector("#shortcut-modal").classList.add("hidden");
 }
 
-function showToast(message) {
-  const toast = document.querySelector("#toast");
-  toast.textContent = message;
-  toast.classList.remove("hidden");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.add("hidden"), 3500);
+function showAddedFavorite(result, source = "") {
+  addedFavorite = result.bookmark;
+  addedFavoriteSource = source;
+  const message = document.createElement("span");
+  message.textContent = source === "history"
+    ? "Este link foi encontrado no Histórico. Favorito adicionado em:"
+    : "Favorito adicionado em:";
+  const path = document.createElement("span");
+  path.className = "added-favorite-path";
+  path.textContent = result.path.join(" / ") || "Favoritos";
+  const separator = document.createTextNode("/");
+  const link = document.createElement("a");
+  link.className = "added-favorite-link";
+  link.href = result.bookmark.url;
+  link.target = "_blank";
+  link.rel = "noopener";
+  link.textContent = result.bookmark.title;
+  const settings = document.createElement("button");
+  settings.type = "button";
+  settings.className = "added-favorite-settings";
+  settings.title = "Alterar pasta";
+  settings.setAttribute("aria-label", "Alterar pasta do favorito");
+  settings.textContent = "⚙";
+  settings.addEventListener("click", openMoveFavoriteModal);
+  addedFavoriteMessage.replaceChildren(message, path, separator, link, settings);
+  addedFavoriteMessage.classList.remove("hidden");
+}
+
+async function openMoveFavoriteModal() {
+  if (!addedFavorite) return;
+  try {
+    const tree = await chrome.bookmarks.getTree();
+    const folders = collectFolders(tree);
+    favoriteFolderSelect.replaceChildren();
+    folders.forEach(folder => {
+      const option = document.createElement("option");
+      option.value = folder.id;
+      option.textContent = folder.path.join(" / ");
+      option.selected = folder.id === addedFavorite.parentId;
+      favoriteFolderSelect.appendChild(option);
+    });
+    moveFavoriteError.textContent = "";
+    if (!folders.length) moveFavoriteError.textContent = "Não foram encontradas pastas de favoritos.";
+    favoriteFolderSelect.disabled = !folders.length;
+    moveFavoriteModal.classList.remove("hidden");
+    favoriteFolderSelect.focus();
+  } catch (error) {
+    moveFavoriteError.textContent = error.message || "Não foi possível carregar as pastas de favoritos.";
+    favoriteFolderSelect.replaceChildren();
+    favoriteFolderSelect.disabled = true;
+    moveFavoriteModal.classList.remove("hidden");
+    console.error(error);
+  }
+}
+
+function closeMoveFavoriteModal() {
+  moveFavoriteModal.classList.add("hidden");
 }
 
 function renderTagSuggestions(url) {
@@ -783,28 +840,132 @@ function renderTagSuggestions(url) {
   });
 }
 
+function collectFolders(node, path = [], output = []) {
+  if (Array.isArray(node)) {
+    node.forEach(child => collectFolders(child, path, output));
+    return output;
+  }
+  if (!node || typeof node !== "object" || node.url) return output;
+  const nextPath = node.title ? [...path, node.title] : path;
+  if (node.parentId !== undefined) output.push({ id: node.id, path: nextPath });
+  (node.children || []).forEach(child => collectFolders(child, nextPath, output));
+  return output;
+}
+
+function collectBookmarks(node, output = []) {
+  if (Array.isArray(node)) {
+    node.forEach(child => collectBookmarks(child, output));
+    return output;
+  }
+  if (!node || typeof node !== "object") return output;
+  if (node.url) output.push(node);
+  (node.children || []).forEach(child => collectBookmarks(child, output));
+  return output;
+}
+
+function folderPath(tree, folderId) {
+  return collectFolders(tree).find(folder => folder.id === folderId)?.path || [];
+}
+
+function findFolderByName(tree, name) {
+  const text = ` ${normalize(name).replace(/[^a-z0-9]+/g, " ").trim()} `;
+  if (!text.trim()) return null;
+  let best = null;
+  collectFolders(tree).forEach(folder => {
+    const title = normalize(folder.path[folder.path.length - 1]).replace(/[^a-z0-9]+/g, " ").trim();
+    if (title.length < 3 || !text.includes(` ${title} `)) return;
+    const score = title.length * 10 + folder.path.length;
+    if (!best || score > best.score) best = { id: folder.id, score };
+  });
+  return best?.id || null;
+}
+
+async function findOrCreateFavoriteFolder(tree, hostname, name, metadataTitle) {
+  const folders = collectFolders(tree);
+  const byName = findFolderByName(tree, [name, metadataTitle].join(" "));
+  if (byName) return byName;
+  const domain = baseDomain(hostname);
+  const domainBookmarks = collectBookmarks(tree).filter(bookmark => {
+    try { return baseDomain(new URL(bookmark.url).hostname) === domain; } catch { return false; }
+  });
+  const parentCounts = new Map();
+  domainBookmarks.forEach(bookmark => {
+    if (bookmark.parentId !== undefined) {
+      parentCounts.set(bookmark.parentId, (parentCounts.get(bookmark.parentId) || 0) + 1);
+    }
+  });
+  const mostUsedParent = [...parentCounts].sort((a, b) => b[1] - a[1])[0];
+  if (mostUsedParent && folders.some(folder => folder.id === mostUsedParent[0])) return mostUsedParent[0];
+
+  const domainFolder = folders.find(folder => {
+    const folderName = folder.path[folder.path.length - 1];
+    return folderName === domain || folderName === domain.split(".")[0];
+  });
+  if (domainFolder) return domainFolder.id;
+
+  const bar = findBookmarkBar(tree);
+  if (!bar) throw new Error("Barra de favoritos não encontrada.");
+  const organized = findFolderByTitle(bar, "Organizados")
+    || await chrome.bookmarks.create({ parentId: bar.id, title: "Organizados" });
+  return (await chrome.bookmarks.create({ parentId: organized.id, title: domain })).id;
+}
+
+function baseDomain(hostname) {
+  const parts = hostname.replace(/^www\./, "").split(".");
+  if (parts.length <= 2) return parts.join(".");
+  const secondLevel = /^(co|com|org|net|gov|edu|ac)$/.test(parts[parts.length - 2]);
+  return parts.slice(secondLevel ? -3 : -2).join(".");
+}
+
+async function fetchFavoritePageInfo(url) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(url, { credentials: "include", signal: controller.signal });
+    if (!response.ok || !/html/i.test(response.headers.get("content-type") || "")) return {};
+    const doc = new DOMParser().parseFromString((await response.text()).slice(0, 300000), "text/html");
+    const title = (
+      doc.querySelector('meta[property="og:title" i]')?.getAttribute("content")
+      || doc.querySelector("title")?.textContent
+      || ""
+    ).replace(/\s+/g, " ").trim().slice(0, 150);
+    const description = (
+      doc.querySelector('meta[name="description" i], meta[property="og:description" i], meta[name="twitter:description" i]')
+        ?.getAttribute("content")
+      || ""
+    ).replace(/\s+/g, " ").trim().slice(0, 255);
+    return { title, description };
+  } catch (error) {
+    console.debug("Metadados indisponíveis para o favorito", url, error);
+    return {};
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 async function addFavorite(rawUrl, name, tagValues) {
   const url = new URL(rawUrl);
   if (!/^https?:$/.test(url.protocol)) throw new Error("O link deve começar por http:// ou https://.");
   if (typeof chrome === "undefined" || !chrome.bookmarks) throw new Error("A página precisa de ser aberta através da extensão Edge.");
   const duplicate = await chrome.bookmarks.search({ url: url.href });
   if (duplicate.some(item => item.url === url.href)) throw new Error("Este link já existe nos favoritos.");
+  const pageInfo = await fetchFavoritePageInfo(url.href);
+  const title = name || pageInfo.title || url.hostname;
   const tree = await chrome.bookmarks.getTree();
-  const bar = findBookmarkBar(tree);
-  if (!bar) throw new Error("Barra de favoritos não encontrada.");
-  const organized = findFolderByTitle(bar, "Organizados") || await chrome.bookmarks.create({ parentId: bar.id, title: "Organizados" });
-  const hostname = baseDomain(url.hostname);
-  const domainFolder = findFolderByTitle(organized, hostname) || await chrome.bookmarks.create({ parentId: organized.id, title: hostname });
-  await chrome.bookmarks.create({ parentId: domainFolder.id, title: name || url.hostname, url: url.href });
+  const parentId = await findOrCreateFavoriteFolder(tree, url.hostname, title, pageInfo.title);
+  const bookmark = await chrome.bookmarks.create({ parentId, title, url: url.href });
   tagsByUrl[stripQuery(url.href)] = tagValues;
+  if (pageInfo.description) {
+    descriptions[url.href] = { ...descriptions[url.href], text: pageInfo.description, checked: Date.now() };
+    if (chrome.storage) await chrome.storage.local.set({ [STORAGE_DESCRIPTIONS]: descriptions });
+  }
   await saveStorage();
+  const updatedTree = await chrome.bookmarks.getTree();
   await loadBrowserData();
-}
-
-function baseDomain(hostname) {
-  const parts = hostname.replace(/^www\./, "").split(".");
-  if (parts.length <= 2) return parts.join(".");
-  return parts.slice(-2).join(".");
+  return {
+    bookmark: { ...bookmark, title, url: url.href },
+    path: folderPath(updatedTree, parentId)
+  };
 }
 
 function debounceRender() {
@@ -888,14 +1049,39 @@ favoriteForm.addEventListener("submit", async event => {
       const source = favoriteAddSource === "history" && favoriteAddSourceUrl === url.href
         ? favoriteAddSource
         : "";
-      await addFavorite(url.href, name, tagValues);
+      const result = await addFavorite(url.href, name, tagValues);
       closeFavoriteModal();
-      showToast(source === "history"
-        ? "Este link foi encontrado no Histórico e foi adicionado aos Favoritos."
-        : "Favorito adicionado.");
+      showAddedFavorite(result, source);
     }
   } catch (error) {
     favoriteError.textContent = error instanceof TypeError ? "Introduza um link válido." : error.message;
+  }
+});
+
+document.querySelector("#move-favorite-cancel").addEventListener("click", closeMoveFavoriteModal);
+moveFavoriteModal.addEventListener("click", event => {
+  if (event.target === moveFavoriteModal) closeMoveFavoriteModal();
+});
+moveFavoriteForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!addedFavorite) return;
+  const parentId = favoriteFolderSelect.value;
+  if (!parentId) {
+    moveFavoriteError.textContent = "Selecione uma pasta.";
+    return;
+  }
+  try {
+    const bookmark = await chrome.bookmarks.move(addedFavorite.id, { parentId });
+    const tree = await chrome.bookmarks.getTree();
+    await loadBrowserData();
+    closeMoveFavoriteModal();
+    showAddedFavorite({
+      bookmark: { ...addedFavorite, ...bookmark, parentId },
+      path: folderPath(tree, parentId)
+    }, addedFavoriteSource);
+  } catch (error) {
+    moveFavoriteError.textContent = error.message || "Não foi possível mover o favorito.";
+    console.error(error);
   }
 });
 

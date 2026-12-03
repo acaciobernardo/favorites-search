@@ -133,6 +133,36 @@
       font-size: 12px;
       white-space: nowrap;
     }
+    .added-favorite-message {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 10px 0 0;
+      padding: 9px 12px;
+      border: 1px solid #bfdbfe;
+      border-radius: 8px;
+      background: #eff6ff;
+      color: #334155;
+      font-size: 13px;
+      text-align: center;
+    }
+    .added-favorite-path { font-weight: 650; overflow-wrap: anywhere; }
+    .added-favorite-link { color: var(--primary); font-weight: 650; overflow-wrap: anywhere; }
+    .added-favorite-settings {
+      display: grid;
+      width: 30px;
+      height: 30px;
+      flex: none;
+      place-items: center;
+      border: 1px solid #dbeafe;
+      border-radius: 7px;
+      background: #fff;
+      color: var(--primary);
+      font-size: 16px;
+    }
+    .added-favorite-settings:hover { background: #dbeafe; }
     .icon-button {
       display: grid;
       width: 38px;
@@ -148,6 +178,18 @@
     .section-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
     .section-heading h2 { margin: 0; font-size: 15px; }
     .text-button { border: 0; background: transparent; color: var(--primary); font-size: 12px; }
+    #add-favorite {
+      height: 34px;
+      padding: 0 12px;
+      border: 1px solid var(--primary);
+      border-radius: 8px;
+      background: var(--primary);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    #add-favorite:hover { background: #1d4ed8; }
     .quick-grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(58px, 1fr));
@@ -400,20 +442,6 @@
     .modal-actions .confirm { border-color: var(--primary); background: var(--primary); color: white; }
     .tag-suggestions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
     .tag-suggestion { border: 1px solid #bfdbfe; border-radius: 999px; background: var(--primary-soft); color: #1d4ed8; }
-    .toast {
-      position: fixed;
-      bottom: 20px;
-      left: 50%;
-      z-index: 40;
-      max-width: calc(100vw - 32px);
-      padding: 11px 16px;
-      transform: translateX(-50%);
-      border-radius: 8px;
-      background: #0f172a;
-      box-shadow: 0 8px 24px rgb(15 23 42 / 18%);
-      color: white;
-      text-align: center;
-    }
     .mobile-menu { display: none; }
     #quick-section .section-heading { display: none; }
     #quick-section { margin-top: 20px; }
@@ -465,6 +493,7 @@
       .subtitle { margin-bottom: 16px; }
       .search-wrap { height: 48px; }
       .shortcut-key { display: none; }
+      #add-favorite { height: 32px; padding: 0 9px; font-size: 12px; }
       .section { margin-top: 18px; }
       .workspace-grid { grid-template-columns: 1fr; }
       .recent { display: none; }
@@ -490,6 +519,7 @@
       </div>
       <div class="topbar-actions">
         <span class="shortcut-key" aria-hidden="true">Ctrl + K</span>
+        <button id="add-favorite" class="text-button" type="button">Adicionar favorito</button>
         <button id="settings-button" class="icon-button" type="button" title="Definições" aria-label="Definições">⚙</button>
       </div>
     </header>
@@ -506,6 +536,7 @@
             </div>
           </div>
         </form>
+        <div id="added-favorite-message" class="added-favorite-message hidden" role="status" aria-live="polite"></div>
 
         <section id="quick-section" class="section">
           <div class="section-heading"><h2>Acesso rápido</h2><button id="quick-view-all" class="text-button" type="button">Ver todos</button></div>
@@ -557,6 +588,16 @@
     </form>
   </div>
 
+  <div id="move-favorite-modal" class="modal-backdrop hidden">
+    <form id="move-favorite-form" class="modal" role="dialog" aria-modal="true" aria-labelledby="move-favorite-title">
+      <h2 id="move-favorite-title">Alterar pasta do favorito</h2>
+      <label for="favorite-folder-select">Pasta de destino</label>
+      <select id="favorite-folder-select" required></select>
+      <p id="move-favorite-error" class="modal-error" aria-live="polite"></p>
+      <div class="modal-actions"><button id="move-favorite-cancel" type="button">Cancelar</button><button class="confirm" type="submit">Mover</button></div>
+    </form>
+  </div>
+
   <div id="shortcut-modal" class="modal-backdrop hidden">
     <form id="shortcut-form" class="modal" role="dialog" aria-modal="true" aria-labelledby="shortcut-modal-title">
       <h2 id="shortcut-modal-title">Adicionar atalho</h2>
@@ -585,7 +626,6 @@
       <div class="modal-actions"><button id="settings-close" type="button">Fechar</button></div>
     </form>
   </div>
-  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   <div class="keyboard-footer" aria-hidden="true">
     <span><kbd>↑</kbd><kbd>↓</kbd> navegar</span>
     <span><kbd>↵</kbd> abrir</span>
