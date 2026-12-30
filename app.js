@@ -72,20 +72,22 @@ function flattenFavorites(node, output = [], folder = "") {
 }
 
 function findBookmarkBar(node) {
-  if (Array.isArray(node)) {
-    for (const child of node) {
-      const match = findBookmarkBar(child);
-      if (match) return match;
+  const folders = [];
+  (function collect(current) {
+    if (Array.isArray(current)) {
+      current.forEach(collect);
+      return;
     }
-    return null;
-  }
-  if (!node || typeof node !== "object") return null;
-  if (node.id === "bookmark_bar" || /barra de favoritos|favorites bar|bookmark bar/i.test(node.title || "")) return node;
-  for (const child of node.children || []) {
-    const match = findBookmarkBar(child);
-    if (match) return match;
-  }
-  return null;
+    if (!current || typeof current !== "object" || current.url) return;
+    folders.push(current);
+    (current.children || []).forEach(collect);
+  })(node);
+
+  return folders.find(entry => entry.folderType === "bookmarks-bar")
+    || folders.find(entry => entry.id === "bookmark_bar" || entry.id === "1")
+    || folders.find(entry => /barra de (favoritos|marcadores)|favorites? bar|bookmarks? bar|^bookmarks$/i.test(entry.title || ""))
+    || folders.find(entry => entry.parentId === "0")
+    || null;
 }
 
 function findFolderByTitle(node, title) {
@@ -335,6 +337,22 @@ function createFaviconElement(url, className) {
   return container;
 }
 
+function createQuickItemElement(item) {
+  const link = document.createElement("a");
+  link.className = "quick-item";
+  link.href = item.url;
+  link.target = "_blank";
+  link.rel = "noopener";
+  link.title = item.title || item.url;
+  link.addEventListener("contextmenu", event => openShortcutActions(event, item));
+  const icon = createFaviconElement(item.url, "quick-icon");
+  const title = document.createElement("span");
+  title.className = "quick-title";
+  title.textContent = item.title || getHostname(item.url);
+  link.append(icon, title);
+  return link;
+}
+
 function renderQuickItems() {
   const saved = new Set();
   const items = favorites.filter(item => {
@@ -345,17 +363,7 @@ function renderQuickItems() {
   }).slice(0, 19);
   quickGrid.replaceChildren();
   items.forEach(item => {
-    const link = document.createElement("a");
-    link.className = "quick-item";
-    link.href = item.url;
-    link.target = "_blank";
-    link.rel = "noopener";
-    const icon = createFaviconElement(item.url, "quick-icon");
-    const title = document.createElement("span");
-    title.className = "quick-title";
-    title.textContent = item.title || getHostname(item.url);
-    link.append(icon, title);
-    quickGrid.appendChild(link);
+    quickGrid.appendChild(createQuickItemElement(item));
   });
   if (!items.length) {
     const empty = document.createElement("span");
@@ -374,6 +382,7 @@ function openResult(event, item) {
 function openResultActions(event, item) {
   event.preventDefault();
   event.stopPropagation();
+  closeShortcutActions();
   const favorite = favorites.find(entry => entry.url === item.url) || null;
   selectedContextFavorite = favorite;
   selectedContextItem = item;
@@ -622,7 +631,6 @@ async function loadBrowserData() {
     const shortcutsFolder = bookmarkBar
       ? (bookmarkBar.children || []).find(child => !child.url && child.title === "favorites-search")
       : null;
-    renderQuickItems();
     renderQuickFromShortcuts(shortcutsFolder?.children || []);
     const browserHistory = await chrome.history.search({ text: "", maxResults: 500, startTime: 0 });
     history = browserHistory.filter(item => item.url).map(item => ({
@@ -645,19 +653,7 @@ function renderQuickFromShortcuts(items) {
   if (!shortcuts.length) return renderQuickItems();
   quickGrid.replaceChildren();
   shortcuts.forEach(item => {
-    const link = document.createElement("a");
-    link.className = "quick-item";
-    link.href = item.url;
-    link.target = "_blank";
-    link.rel = "noopener";
-    link.title = item.title || item.url;
-    link.addEventListener("contextmenu", event => openShortcutActions(event, item));
-    const icon = createFaviconElement(item.url, "quick-icon");
-    const title = document.createElement("span");
-    title.className = "quick-title";
-    title.textContent = item.title || getHostname(item.url);
-    link.append(icon, title);
-    quickGrid.appendChild(link);
+    quickGrid.appendChild(createQuickItemElement(item));
   });
   quickGrid.appendChild(createQuickAddButton());
 }
@@ -682,10 +678,13 @@ function createQuickAddButton() {
 function openShortcutActions(event, item) {
   event.preventDefault();
   event.stopPropagation();
+  contextMenu.classList.add("hidden");
   selectedShortcut = item;
-  shortcutContextMenu.style.left = `${Math.max(8, Math.min(event.clientX, window.innerWidth - 158))}px`;
-  shortcutContextMenu.style.top = `${Math.max(8, Math.min(event.clientY, window.innerHeight - 90))}px`;
   shortcutContextMenu.classList.remove("hidden");
+  const menuWidth = shortcutContextMenu.offsetWidth || 180;
+  const menuHeight = shortcutContextMenu.offsetHeight || 90;
+  shortcutContextMenu.style.left = `${Math.max(8, Math.min(event.clientX, window.innerWidth - menuWidth - 8))}px`;
+  shortcutContextMenu.style.top = `${Math.max(8, Math.min(event.clientY, window.innerHeight - menuHeight - 8))}px`;
 }
 
 function closeShortcutActions() {
