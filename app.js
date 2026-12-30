@@ -1038,13 +1038,6 @@ searchInput.addEventListener("keydown", event => {
     if (item) event.ctrlKey ? window.open(item.url, "_blank", "noopener") : (window.location.href = item.url);
   }
 });
-document.addEventListener("keydown", event => {
-  if (event.ctrlKey && event.key.toLowerCase() === "k") {
-    event.preventDefault();
-    searchInput.focus();
-    searchInput.select();
-  }
-});
 
 document.querySelectorAll(".filter-button").forEach(button => {
   button.addEventListener("click", () => {
@@ -1243,11 +1236,17 @@ if (themeToggle) {
   });
 }
 
+function focusSearchIfIdle() {
+  if (document.querySelector(".modal-backdrop:not(.hidden)")) return;
+  if (document.activeElement === document.body || !document.activeElement) {
+    searchInput.focus();
+  }
+}
+
 initTheme();
 setGreeting();
 loadBrowserData();
 setupBookmarkListeners();
 searchInput.focus();
-window.addEventListener("load", () => {
-  if (document.activeElement === document.body) searchInput.focus();
-});
+window.addEventListener("load", focusSearchIfIdle);
+window.addEventListener("focus", focusSearchIfIdle);
