@@ -1248,3 +1248,6 @@ setGreeting();
 loadBrowserData();
 setupBookmarkListeners();
 searchInput.focus();
+window.addEventListener("load", () => {
+  if (document.activeElement === document.body) searchInput.focus();
+});
