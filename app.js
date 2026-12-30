@@ -18,6 +18,7 @@ let searchTimer = null;
 
 const STORAGE_DESCRIPTIONS = "pageDescriptions";
 const STORAGE_TAGS = "favoritesSearchTags";
+const STORAGE_THEME = "favoritesSearchTheme";
 const ICON_RETRY_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 const expandedDomains = new Set();
 const iconResolutionCache = new Map();
@@ -46,6 +47,30 @@ const renameShortcutForm = document.querySelector("#rename-shortcut-form");
 const shortcutTitleInput = document.querySelector("#shortcut-title-input");
 const shortcutUrlEditInput = document.querySelector("#shortcut-url-edit");
 const renameShortcutError = document.querySelector("#rename-shortcut-error");
+const themeToggle = document.querySelector("#theme-toggle");
+
+function applyTheme(theme) {
+  const isDark = theme === "dark";
+  document.documentElement.dataset.theme = isDark ? "dark" : "light";
+  if (themeToggle) {
+    themeToggle.title = isDark ? "Modo claro" : "Modo escuro";
+    themeToggle.setAttribute("aria-label", isDark ? "Ativar modo claro" : "Ativar modo escuro");
+    themeToggle.setAttribute("aria-pressed", String(isDark));
+  }
+}
+
+function saveTheme(theme) {
+  try { localStorage.setItem(STORAGE_THEME, theme); } catch {}
+  if (typeof chrome !== "undefined" && chrome.storage) {
+    chrome.storage.local.set({ [STORAGE_THEME]: theme }).catch(() => {});
+  }
+}
+
+function initTheme() {
+  let saved = "";
+  try { saved = localStorage.getItem(STORAGE_THEME) || ""; } catch {}
+  applyTheme(saved === "dark" ? "dark" : "light");
+}
 
 function normalize(value) {
   return String(value || "").toLocaleLowerCase("pt-PT").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
@@ -564,9 +589,13 @@ function renderResults() {
 
 async function loadStorage() {
   if (typeof chrome === "undefined" || !chrome.storage) return;
-  const stored = await chrome.storage.local.get([STORAGE_DESCRIPTIONS, STORAGE_TAGS]);
+  const stored = await chrome.storage.local.get([STORAGE_DESCRIPTIONS, STORAGE_TAGS, STORAGE_THEME]);
   descriptions = stored[STORAGE_DESCRIPTIONS] || {};
   tagsByUrl = stored[STORAGE_TAGS] || {};
+  if (stored[STORAGE_THEME] === "dark" || stored[STORAGE_THEME] === "light") {
+    applyTheme(stored[STORAGE_THEME]);
+    try { localStorage.setItem(STORAGE_THEME, stored[STORAGE_THEME]); } catch {}
+  }
 }
 
 async function loadMissingDescriptions(items) {
@@ -1206,6 +1235,15 @@ function setupBookmarkListeners() {
   });
 }
 
+if (themeToggle) {
+  themeToggle.addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    applyTheme(next);
+    saveTheme(next);
+  });
+}
+
+initTheme();
 setGreeting();
 loadBrowserData();
 setupBookmarkListeners();
